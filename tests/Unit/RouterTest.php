@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace Tests\Unit;
 
 use App\Domain\Role;
+use App\Exception\MethodNotAllowedException;
 use App\Http\Controllers\TicketController;
-use App\Http\MethodNotAllowed;
 use App\Http\Router;
 use App\Http\Routes;
 use PHPUnit\Framework\TestCase;
@@ -42,7 +42,7 @@ final class RouterTest extends TestCase
 
     public function testWrongMethodRaisesMethodNotAllowed(): void
     {
-        $this->expectException(MethodNotAllowed::class);
+        $this->expectException(MethodNotAllowedException::class);
         $this->router->match('GET', '/tickets/1/assume');
     }
 

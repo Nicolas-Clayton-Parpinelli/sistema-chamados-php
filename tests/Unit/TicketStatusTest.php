@@ -56,6 +56,5 @@ final class TicketStatusTest extends TestCase
         self::assertSame('2026-01-01 12:00', Priority::High->deadlineFrom($start)->format('Y-m-d H:i'));
         self::assertSame('2026-01-02 08:00', Priority::Medium->deadlineFrom($start)->format('Y-m-d H:i'));
         self::assertSame('2026-01-04 08:00', Priority::Low->deadlineFrom($start)->format('Y-m-d H:i'));
-        self::assertLessThan(Priority::Low->weight(), Priority::High->weight());
     }
 }

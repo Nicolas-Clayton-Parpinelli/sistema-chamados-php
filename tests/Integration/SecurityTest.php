@@ -4,11 +4,19 @@ declare(strict_types=1);
 
 namespace Tests\Integration;
 
+use App\Application;
+use App\Database\DemoSeeder;
+use App\Domain\Limits;
 use App\Domain\Role;
+use App\Exception\BusinessRuleException;
+use App\Repository\UserRepository;
 use App\Security\Auth;
+use App\Security\DatabaseSessionHandler;
 use App\Security\LoginThrottle;
 use App\Security\Session;
 use App\Service\CompanyService;
+use App\Service\UserService;
+use App\Support\Config;
 
 final class SecurityTest extends IntegrationTestCase
 {
@@ -40,7 +48,7 @@ final class SecurityTest extends IntegrationTestCase
     {
         $user = $this->user(Role::Attendant);
         $auth = $this->service(Auth::class);
-        for ($i = 0; $i < LoginThrottle::MAX_PER_EMAIL; $i++) {
+        for ($i = 0; $i < LoginThrottle::MAX_PER_PAIR; $i++) {
             $auth->attempt($user->email, 'errada' . $i, '10.0.0.2');
         }
 
@@ -92,5 +100,146 @@ final class SecurityTest extends IntegrationTestCase
 
         self::assertSame([], $results);
         self::assertSame(0, $this->countRows('tickets'));
+    }
+
+    public function testOneIpTryingManyAccountsIsBlocked(): void
+    {
+        $auth = $this->service(Auth::class);
+        for ($i = 0; $i < LoginThrottle::MAX_PER_IP; $i++) {
+            $auth->attempt("vitima{$i}@teste.example", 'errada123', '10.9.9.9');
+        }
+        $user = $this->user(Role::Attendant);
+
+        self::assertFalse($auth->attempt($user->email, 'Senha123', '10.9.9.9')->success, 'IP bloqueado');
+        self::assertTrue($auth->attempt($user->email, 'Senha123', '10.9.9.10')->success, 'outro IP segue normal');
+    }
+
+    public function testDistributedAttackLocksTheAccountButNotTheDemoAccounts(): void
+    {
+        // Contêiner em modo demonstração, como no Render.
+        $this->container = Application::container($this->demoConfig(), $this->db, $this->clock);
+        $users = $this->service(UserRepository::class);
+        $demoId = $users->create([
+            'name' => 'Admin Demo', 'email' => DemoSeeder::ACCOUNTS['admin'], 'role' => Role::Admin,
+            'password_hash' => password_hash('Senha123', PASSWORD_BCRYPT, ['cost' => 4]), 'company_id' => null, 'phone' => null,
+        ]);
+        $regular = $this->user(Role::Attendant);
+        $auth = $this->service(Auth::class);
+
+        // Cada tentativa vem de um IP diferente: só o limite por e-mail pode pegar.
+        for ($i = 0; $i < LoginThrottle::MAX_PER_EMAIL; $i++) {
+            $auth->attempt(DemoSeeder::ACCOUNTS['admin'], 'errada123', "172.16.0.{$i}");
+            $auth->attempt($regular->email, 'errada123', "172.17.0.{$i}");
+        }
+
+        self::assertTrue($auth->attempt(DemoSeeder::ACCOUNTS['admin'], 'Senha123', '192.168.0.1')->success, 'conta pública da demonstração nunca é trancada por terceiros');
+        self::assertSame($demoId, $auth->user()?->id);
+        self::assertFalse($auth->attempt($regular->email, 'Senha123', '192.168.0.2')->success, 'conta comum fica protegida contra força bruta distribuída');
+    }
+
+    public function testDemoCompaniesAndAccountsCannotBeDisabled(): void
+    {
+        $this->container = Application::container($this->demoConfig(), $this->db, $this->clock);
+        $admin = $this->user(Role::Admin);
+        $companyId = $this->company('Demo Ltda', $this->cnpj(77));
+        $clientId = $this->service(UserRepository::class)->create([
+            'name' => 'Cliente Demo', 'email' => DemoSeeder::ACCOUNTS['client'], 'role' => Role::Client,
+            'password_hash' => 'x', 'company_id' => $companyId, 'phone' => null,
+        ]);
+
+        try {
+            $this->service(CompanyService::class)->setActive($admin, $companyId, false);
+            self::fail('Empresa da conta de demonstração não pode ser desativada');
+        } catch (BusinessRuleException) {
+        }
+        $this->expectException(BusinessRuleException::class);
+        $this->service(UserService::class)->setActive($admin, $clientId, false);
+    }
+
+    public function testOversizedLoginInputIsRejectedWithoutWritingAnything(): void
+    {
+        $result = $this->service(Auth::class)->attempt(str_repeat('a', Limits::EMAIL_MAX + 1) . '@x.com', 'qualquer', '10.0.0.4');
+        $huge = $this->service(Auth::class)->attempt('alguem@teste.example', str_repeat('x', Limits::PASSWORD_INPUT_MAX_BYTES + 1), '10.0.0.4');
+
+        self::assertFalse($result->success);
+        self::assertFalse($huge->success);
+        self::assertSame(0, $this->countRows('login_throttle'));
+        self::assertSame(0, $this->countRows('audit_logs'));
+    }
+
+    public function testFailedLoginAuditMasksTheEmail(): void
+    {
+        $this->service(Auth::class)->attempt('fulano@empresa.example', 'errada123', '10.0.0.5');
+
+        $details = (string) $this->db->fetchValue("SELECT details FROM audit_logs WHERE action = 'login.failed'");
+        self::assertStringContainsString('fu***@empresa.example', $details);
+        self::assertStringNotContainsString('fulano@', $details);
+    }
+
+    public function testDeactivationAndPasswordResetEndOpenSessions(): void
+    {
+        $admin = $this->user(Role::Admin);
+        $target = $this->user(Role::Attendant);
+        $client = $this->user(Role::Client);
+        $this->openSession('sessao-atendente', $target->id);
+        $this->openSession('sessao-cliente', $client->id);
+
+        $this->service(UserService::class)->update($admin, $target->id, [
+            'name' => $target->name, 'email' => $target->email, 'role' => 'attendant', 'password' => 'NovaSenha123', 'password_confirmation' => 'NovaSenha123',
+        ]);
+        self::assertSame(0, $this->countRows('sessions', 'user_id = ?', [$target->id]), 'senha redefinida derruba as sessões');
+
+        $this->service(CompanyService::class)->setActive($admin, (int) $client->companyId, false);
+        self::assertSame(0, $this->countRows('sessions', 'user_id = ?', [$client->id]), 'empresa desativada derruba as sessões dos clientes');
+    }
+
+    public function testChangingOwnPasswordEndsTheOtherSessions(): void
+    {
+        $user = $this->user(Role::Technician);
+        $this->openSession('celular', $user->id);
+        $this->openSession('notebook', $user->id);
+
+        $this->service(UserService::class)->changePassword($user, [
+            'current_password' => 'Senha123', 'password' => 'OutraSenha456', 'password_confirmation' => 'OutraSenha456',
+        ]);
+
+        self::assertSame(0, $this->countRows('sessions', 'user_id = ?', [$user->id]));
+        self::assertTrue($this->service(Auth::class)->attempt($user->email, 'OutraSenha456', '10.0.0.6')->success);
+    }
+
+    public function testSessionsExpireByIdleAndAbsoluteTime(): void
+    {
+        $handler = $this->service(DatabaseSessionHandler::class);
+        $handler->write('sessao-longa', 'dados');
+        self::assertTrue($handler->validateId('sessao-longa'));
+
+        $this->clock->travel('+3 hours');
+        self::assertFalse($handler->validateId('sessao-longa'), 'inatividade maior que o limite');
+        self::assertSame('', $handler->read('sessao-longa'));
+        self::assertSame(1, $handler->gc(0));
+    }
+
+    private function openSession(string $id, int $userId): void
+    {
+        $handler = $this->service(DatabaseSessionHandler::class);
+        $handler->setUserId($userId);
+        $handler->write($id, 'auth.user_id|i:' . $userId . ';');
+        $handler->setUserId(null);
+    }
+
+    private function demoConfig(): Config
+    {
+        $base = $this->config();
+
+        return new Config(
+            environment: 'testing',
+            debug: true,
+            demoMode: true,
+            databaseUrl: $base->databaseUrl,
+            timezone: $base->timezone,
+            appName: $base->appName,
+            sessionLifetime: $base->sessionLifetime,
+            maxUploadBytes: $base->maxUploadBytes,
+        );
     }
 }

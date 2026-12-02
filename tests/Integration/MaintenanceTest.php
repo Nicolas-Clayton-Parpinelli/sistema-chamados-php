@@ -26,7 +26,7 @@ final class MaintenanceTest extends IntegrationTestCase
         $this->clock->travel('+31 minutes');
         self::assertSame(1, $maintenance->run()['escalated']);
         self::assertSame(0, $maintenance->run()['escalated'], 'não repete o alerta');
-        self::assertSame(1, $this->countRows('notifications', "user_id = ? AND type = 'work_order_escalated'", [$admin->id]));
+        self::assertSame(1, $this->countRows('notifications', "user_id = ? AND type = 'work_order.escalated'", [$admin->id]));
     }
 
     public function testWarnsAboutOverdueWorkOrderOnce(): void
@@ -44,9 +44,9 @@ final class MaintenanceTest extends IntegrationTestCase
         self::assertSame(1, $maintenance->run()['overdue']);
         self::assertSame(0, $maintenance->run()['overdue']);
 
-        self::assertSame(1, $this->countRows('notifications', "user_id = ? AND type = 'work_order_overdue'", [$technician->id]));
-        self::assertSame(1, $this->countRows('notifications', "user_id = ? AND type = 'work_order_overdue'", [$attendant->id]));
-        self::assertSame(1, $this->countRows('ticket_events', "action = 'WO_OVERDUE'"));
+        self::assertSame(1, $this->countRows('notifications', "user_id = ? AND type = 'work_order.overdue'", [$technician->id]));
+        self::assertSame(1, $this->countRows('notifications', "user_id = ? AND type = 'work_order.overdue'", [$attendant->id]));
+        self::assertSame(1, $this->countRows('ticket_events', "action = 'work_order.overdue'"));
     }
 
     public function testRunIfDueRespectsInterval(): void

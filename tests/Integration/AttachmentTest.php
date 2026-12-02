@@ -4,12 +4,12 @@ declare(strict_types=1);
 
 namespace Tests\Integration;
 
-use App\Domain\DomainException;
-use App\Domain\NotFoundException;
 use App\Domain\Role;
-use App\Http\UploadedFile;
+use App\Exception\BusinessRuleException;
+use App\Exception\NotFoundException;
 use App\Service\AttachmentService;
 use App\Service\TicketService;
+use App\Support\UploadedFile;
 
 final class AttachmentTest extends IntegrationTestCase
 {
@@ -58,7 +58,7 @@ final class AttachmentTest extends IntegrationTestCase
     {
         $client = $this->user(Role::Client);
 
-        $this->expectException(DomainException::class);
+        $this->expectException(BusinessRuleException::class);
         $this->expectExceptionMessage('tipo de arquivo não permitido');
         // Script PHP disfarçado de imagem.
         $this->service(TicketService::class)->open($client, $this->ticketInput(), [
@@ -75,7 +75,7 @@ final class AttachmentTest extends IntegrationTestCase
                 $this->file('grande.txt', str_repeat('a', 1024 * 1024 + 1)),
             ]);
             self::fail('Arquivo acima do limite');
-        } catch (DomainException $e) {
+        } catch (BusinessRuleException $e) {
             self::assertStringContainsString('limite', $e->getMessage());
         }
         self::assertSame(0, $this->countRows('tickets'), 'o chamado não é criado pela metade');

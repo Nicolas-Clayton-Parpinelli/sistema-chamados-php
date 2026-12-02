@@ -6,15 +6,15 @@ namespace Tests\Integration;
 
 use App\Application;
 use App\Database\DemoSeeder;
-use App\Domain\AuthorizationException;
-use App\Domain\DomainException;
 use App\Domain\Role;
+use App\Exception\AuthorizationException;
+use App\Exception\BusinessRuleException;
+use App\Exception\ValidationException;
 use App\Repository\ReportRepository;
 use App\Service\CompanyService;
 use App\Service\DemoService;
 use App\Service\UserService;
 use App\Support\Config;
-use App\Support\ValidationException;
 
 final class AdministrationTest extends IntegrationTestCase
 {
@@ -65,7 +65,7 @@ final class AdministrationTest extends IntegrationTestCase
         try {
             $this->service(UserService::class)->setActive($admin, $admin->id, false);
             self::fail('Não pode se desativar');
-        } catch (DomainException) {
+        } catch (BusinessRuleException) {
             self::assertSame(1, $this->countRows('users', 'is_active'));
         }
 
@@ -134,7 +134,7 @@ final class AdministrationTest extends IntegrationTestCase
         self::assertNotNull($client);
         self::assertSame(DemoSeeder::ACCOUNTS['client'], $client->email);
 
-        $this->expectException(DomainException::class);
+        $this->expectException(BusinessRuleException::class);
         $container->get(UserService::class)->setActive($admin, $client->id, false);
     }
 

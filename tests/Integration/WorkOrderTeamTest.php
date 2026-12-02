@@ -4,13 +4,14 @@ declare(strict_types=1);
 
 namespace Tests\Integration;
 
-use App\Domain\AuthorizationException;
-use App\Domain\DomainException;
+use App\Domain\DepartureOutcome;
 use App\Domain\Role;
 use App\Domain\User;
+use App\Exception\AuthorizationException;
+use App\Exception\BusinessRuleException;
+use App\Exception\ValidationException;
 use App\Service\TicketService;
 use App\Service\WorkOrderService;
-use App\Support\ValidationException;
 
 /**
  * Regras de equipe da OS: aceite único, apoio, saída, promoção e conclusão por partes.
@@ -48,7 +49,7 @@ final class WorkOrderTeamTest extends IntegrationTestCase
         try {
             $this->workOrders->accept($second, $id);
             self::fail('Segundo aceite deveria falhar');
-        } catch (DomainException $e) {
+        } catch (BusinessRuleException $e) {
             self::assertStringContainsString('já foi aceita', $e->getMessage());
         }
         self::assertSame(1, $this->countRows('work_order_technicians', 'work_order_id = ?', [$id]));
@@ -74,7 +75,7 @@ final class WorkOrderTeamTest extends IntegrationTestCase
         $this->workOrders->accept($primary, $id);
 
         $this->workOrders->addTechnician($primary, $id, $support->id);
-        self::assertSame(1, $this->countRows('notifications', "user_id = ? AND type = 'technician_added'", [$support->id]));
+        self::assertSame(1, $this->countRows('notifications', "user_id = ? AND type = 'technician.added'", [$support->id]));
 
         $this->expectException(AuthorizationException::class);
         $this->workOrders->addTechnician($support, $id, $third->id);
@@ -89,11 +90,11 @@ final class WorkOrderTeamTest extends IntegrationTestCase
         try {
             $this->workOrders->addTechnician($this->attendant, $id, $primary->id);
             self::fail('Técnico duplicado');
-        } catch (DomainException $e) {
+        } catch (BusinessRuleException $e) {
             self::assertStringContainsString('já está nesta OS', $e->getMessage());
         }
 
-        $this->expectException(DomainException::class);
+        $this->expectException(BusinessRuleException::class);
         $this->workOrders->addTechnician($this->attendant, $id, $this->attendant->id);
     }
 
@@ -111,7 +112,7 @@ final class WorkOrderTeamTest extends IntegrationTestCase
         self::assertSame('primary', $this->db->fetchValue('SELECT role FROM work_order_technicians WHERE technician_id = ?', [$supportA->id]));
         self::assertSame('support', $this->db->fetchValue('SELECT role FROM work_order_technicians WHERE technician_id = ?', [$supportB->id]));
         self::assertSame('in_progress', $this->workOrderStatus($id));
-        self::assertSame(1, $this->countRows('notifications', "user_id = ? AND type = 'technician_left'", [$this->attendant->id]));
+        self::assertSame(1, $this->countRows('notifications', "user_id = ? AND type = 'technician.left'", [$this->attendant->id]));
     }
 
     public function testWhenLastTechnicianLeavesWorkOrderBecomesAvailableAgain(): void
@@ -126,7 +127,7 @@ final class WorkOrderTeamTest extends IntegrationTestCase
         self::assertSame('available', $this->workOrderStatus($id));
         $ticketId = $this->db->fetchInt('SELECT ticket_id FROM work_orders WHERE id = ?', [$id]);
         self::assertSame('awaiting_technician', $this->ticketStatus($ticketId));
-        self::assertSame(1, $this->countRows('notifications', "user_id = ? AND type = 'work_order_available' AND message LIKE '%voltou%'", [$other->id]));
+        self::assertSame(1, $this->countRows('notifications', "user_id = ? AND type = 'work_order.available' AND message LIKE '%voltou%'", [$other->id]));
 
         // Outro técnico consegue aceitar normalmente.
         $this->workOrders->accept($other, $id);
@@ -176,7 +177,7 @@ final class WorkOrderTeamTest extends IntegrationTestCase
 
         $this->workOrders->completePart($technician, $id, 'Peça chegou atrasada do fornecedor; instalada e testada.');
         self::assertSame('completed', $this->workOrderStatus($id));
-        self::assertSame(1, $this->countRows('ticket_events', "action = 'TECHNICIAN_COMPLETED' AND description LIKE '%fora do prazo%'"));
+        self::assertSame(1, $this->countRows('ticket_events', "action = 'technician.completed' AND description LIKE '%fora do prazo%'"));
     }
 
     public function testCancellingWorkOrderSendsTicketBackToTriage(): void
@@ -190,7 +191,7 @@ final class WorkOrderTeamTest extends IntegrationTestCase
         $ticketId = $this->db->fetchInt('SELECT ticket_id FROM work_orders WHERE id = ?', [$id]);
         self::assertSame('cancelled', $this->workOrderStatus($id));
         self::assertSame('assumed', $this->ticketStatus($ticketId));
-        self::assertSame(1, $this->countRows('notifications', "user_id = ? AND type = 'work_order_cancelled'", [$technician->id]));
+        self::assertSame(1, $this->countRows('notifications', "user_id = ? AND type = 'work_order.cancelled'", [$technician->id]));
 
         // Com a OS cancelada, é possível criar outra para o mesmo chamado.
         $newId = $this->workOrders->create($this->attendant, $ticketId, null);
@@ -204,7 +205,49 @@ final class WorkOrderTeamTest extends IntegrationTestCase
         $outsider = $this->user(Role::Technician);
         $this->workOrders->accept($owner, $id);
 
-        $this->expectException(\App\Domain\NotFoundException::class);
+        $this->expectException(\App\Exception\NotFoundException::class);
         $this->workOrders->get($outsider, $id);
+    }
+
+    public function testLeavingKeepsTheTechnicianInTheHistoryWithTheReason(): void
+    {
+        $id = $this->openWorkOrder();
+        $technician = $this->user(Role::Technician);
+        $this->workOrders->accept($technician, $id);
+
+        $outcome = $this->workOrders->leave($technician, $id, 'Fui chamado para uma emergência');
+
+        self::assertSame(DepartureOutcome::ReturnedToQueue, $outcome);
+        $row = $this->db->fetchOne('SELECT status, leave_reason, left_at FROM work_order_technicians WHERE work_order_id = ? AND technician_id = ?', [$id, $technician->id]);
+        self::assertSame('left', $row['status'] ?? null);
+        self::assertSame('Fui chamado para uma emergência', $row['leave_reason'] ?? null);
+        self::assertNotNull($row['left_at'] ?? null);
+
+        // A mesma pessoa pode voltar e aceitar de novo: a linha é reaproveitada.
+        $this->workOrders->accept($technician, $id);
+        self::assertSame('working', $this->db->fetchValue('SELECT status FROM work_order_technicians WHERE work_order_id = ? AND technician_id = ?', [$id, $technician->id]));
+    }
+
+    public function testRemovalReportsWhatHappenedToTheWorkOrder(): void
+    {
+        $id = $this->openWorkOrder();
+        [$primary, $support] = [$this->user(Role::Technician), $this->user(Role::Technician)];
+        $this->workOrders->accept($primary, $id);
+        $this->workOrders->addTechnician($primary, $id, $support->id);
+
+        self::assertSame(DepartureOutcome::Continues, $this->workOrders->removeTechnician($this->attendant, $id, $support->id, 'Apoio não foi necessário'));
+        self::assertSame(1, $this->countRows('ticket_events', "action = 'technician.removed'"));
+        self::assertSame(1, $this->countRows('notifications', "user_id = ? AND type = 'technician.removed'", [$support->id]));
+    }
+
+    public function testCompletingLastPartReturnsTrue(): void
+    {
+        $id = $this->openWorkOrder();
+        [$primary, $support] = [$this->user(Role::Technician), $this->user(Role::Technician)];
+        $this->workOrders->accept($primary, $id);
+        $this->workOrders->addTechnician($primary, $id, $support->id);
+
+        self::assertFalse($this->workOrders->completePart($primary, $id, 'Cabeamento refeito na sala.'));
+        self::assertTrue($this->workOrders->completePart($support, $id, 'Switch substituído e testado.'));
     }
 }

@@ -11,10 +11,9 @@ use App\Database\Migrator;
 use App\Domain\Role;
 use App\Domain\User;
 use App\Repository\UserRepository;
-use App\Support\Clock;
 use App\Support\Config;
-use DateTimeImmutable;
 use PHPUnit\Framework\TestCase;
+use Tests\Support\FrozenClock;
 
 /**
  * Base dos testes que usam o PostgreSQL de verdade. Cada teste começa com o banco vazio
@@ -26,7 +25,7 @@ abstract class IntegrationTestCase extends TestCase
 
     protected Container $container;
     protected Database $db;
-    protected Clock $clock;
+    protected FrozenClock $clock;
 
     protected function setUp(): void
     {
@@ -36,8 +35,7 @@ abstract class IntegrationTestCase extends TestCase
             'TRUNCATE notifications, ticket_events, attachments, ticket_comments, work_order_technicians, work_orders,
                       tickets, users, companies, audit_logs, login_throttle, sessions, app_meta RESTART IDENTITY CASCADE',
         );
-        $this->clock = new Clock();
-        $this->clock->freeze(new DateTimeImmutable('2026-03-10 13:00:00 UTC'));
+        $this->clock = new FrozenClock('2026-03-10 13:00:00 UTC');
         $this->container = Application::container($this->config(), $this->db, $this->clock);
     }
 
@@ -91,7 +89,7 @@ abstract class IntegrationTestCase extends TestCase
             'name' => $name !== '' ? $name : $role->label() . " {$sequence}",
             'email' => "{$role->value}{$sequence}@teste.example",
             'password_hash' => password_hash($password, PASSWORD_BCRYPT, ['cost' => 4]),
-            'role' => $role->value,
+            'role' => $role,
             'company_id' => $role === Role::Client ? ($companyId ?? $this->company('Cliente ' . $sequence, $this->cnpj($sequence))) : null,
             'phone' => null,
         ]);

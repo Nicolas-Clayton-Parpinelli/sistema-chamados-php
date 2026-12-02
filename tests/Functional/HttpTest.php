@@ -186,4 +186,55 @@ final class HttpTest extends IntegrationTestCase
 
         self::assertSame(303, $this->request('GET', '/')->status);
     }
+
+    public function testForgedFormsAndForbiddenPagesAreAudited(): void
+    {
+        $client = $this->loginAs(Role::Client);
+
+        self::assertSame(419, $this->request('POST', '/tickets', $this->ticketInput())->status);
+        self::assertSame(403, $this->request('GET', '/users')->status);
+
+        self::assertSame(1, $this->countRows('audit_logs', "action = 'csrf.failed' AND user_id = ?", [$client->id]));
+        self::assertSame(1, $this->countRows('audit_logs', "action = 'access.denied' AND details = 'GET /users'"));
+    }
+
+    public function testJsonClientsReceiveJsonErrors(): void
+    {
+        $json = ['accept' => 'application/json'];
+
+        $guest = $this->request('GET', '/notifications/summary', [], $json);
+        self::assertSame(401, $guest->status);
+        self::assertSame('application/json; charset=utf-8', $guest->header('Content-Type'));
+
+        $this->loginAs(Role::Client);
+        $forbidden = $this->request('GET', '/users', [], $json);
+        self::assertSame(403, $forbidden->status);
+        self::assertArrayHasKey('error', (array) json_decode($forbidden->body, true));
+
+        $invalid = $this->request('POST', '/tickets', ['_token' => $this->service(Csrf::class)->token(), 'title' => 'Oi'], $json);
+        self::assertSame(422, $invalid->status);
+        self::assertArrayHasKey('description', (array) (json_decode($invalid->body, true)['errors'] ?? []));
+    }
+
+    public function testBackRedirectIgnoresForeignReferer(): void
+    {
+        $this->loginAs(Role::Client);
+
+        $response = $this->request('POST', '/tickets', ['_token' => $this->service(Csrf::class)->token()], ['referer' => 'https://evil.example//phishing']);
+
+        self::assertSame('/', $response->header('Location'));
+    }
+
+    public function testTicketPageShowsOnlyAllowedActions(): void
+    {
+        $client = $this->user(Role::Client);
+        $this->service(\App\Service\TicketService::class)->open($client, $this->ticketInput());
+        $this->loginAs(Role::Attendant);
+
+        $page = $this->request('GET', '/tickets/1')->body;
+
+        self::assertStringContainsString('Assumir chamado', $page);
+        self::assertStringNotContainsString('Criar ordem de serviço', $page, 'só depois de assumir');
+        self::assertStringContainsString('Nota interna', $page);
+    }
 }

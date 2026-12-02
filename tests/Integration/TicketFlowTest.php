@@ -4,12 +4,17 @@ declare(strict_types=1);
 
 namespace Tests\Integration;
 
-use App\Domain\DomainException;
-use App\Domain\NotFoundException;
+use App\Domain\Limits;
 use App\Domain\Role;
+use App\Domain\TicketEvent;
+use App\Domain\TicketEventType;
+use App\Exception\BusinessRuleException;
+use App\Exception\NotFoundException;
+use App\Exception\ValidationException;
+use App\Service\MaintenanceService;
+use App\Service\TicketQueryService;
 use App\Service\TicketService;
 use App\Service\WorkOrderService;
-use App\Support\ValidationException;
 
 /**
  * Fluxo completo do chamado, do jeito que acontece na operação.
@@ -38,7 +43,7 @@ final class TicketFlowTest extends IntegrationTestCase
             $this->db->fetchValue("SELECT to_char(deadline_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS') || '+00' FROM work_orders WHERE id = ?", [$workOrderId]),
             'prioridade alta: prazo de 4 horas',
         );
-        self::assertSame(1, $this->countRows('notifications', "user_id = ? AND type = 'work_order_available'", [$technician->id]));
+        self::assertSame(1, $this->countRows('notifications', "user_id = ? AND type = 'work_order.available'", [$technician->id]));
 
         $workOrders->accept($technician, $workOrderId);
         self::assertSame('in_progress', $this->ticketStatus($ticketId));
@@ -53,7 +58,7 @@ final class TicketFlowTest extends IntegrationTestCase
         self::assertSame('closed', $this->ticketStatus($ticketId));
 
         $actions = array_column($this->db->fetchAll('SELECT action FROM ticket_events WHERE ticket_id = ? ORDER BY id', [$ticketId]), 'action');
-        self::assertSame(['CREATED', 'ASSUMED', 'WO_CREATED', 'WO_ACCEPTED', 'TECHNICIAN_COMPLETED', 'WO_COMPLETED', 'CLOSED'], $actions);
+        self::assertSame(['ticket.created', 'ticket.assumed', 'work_order.created', 'work_order.accepted', 'technician.completed', 'work_order.completed', 'ticket.closed'], $actions);
     }
 
     public function testClientCanReopenResolvedTicketWithReason(): void
@@ -76,7 +81,7 @@ final class TicketFlowTest extends IntegrationTestCase
         $tickets->reopen($client, $ticketId, 'Voltou a falhar depois de reiniciar o computador.');
         self::assertSame('reopened', $this->ticketStatus($ticketId));
         self::assertSame(1, $this->db->fetchInt('SELECT reopen_count FROM tickets WHERE id = ?', [$ticketId]));
-        self::assertSame(1, $this->countRows('notifications', "user_id = ? AND type = 'ticket_reopened'", [$attendant->id]));
+        self::assertSame(1, $this->countRows('notifications', "user_id = ? AND type = 'ticket.reopened'", [$attendant->id]));
 
         // Reaberto volta para a fila e pode ser assumido de novo.
         $tickets->assume($attendant, $ticketId);
@@ -100,7 +105,7 @@ final class TicketFlowTest extends IntegrationTestCase
 
         self::assertSame('cancelled', $this->ticketStatus($ticketId));
         self::assertSame('cancelled', $this->workOrderStatus($workOrderId));
-        self::assertSame(1, $this->countRows('notifications', "user_id = ? AND type = 'ticket_cancelled'", [$technician->id]));
+        self::assertSame(1, $this->countRows('notifications', "user_id = ? AND type = 'ticket.cancelled'", [$technician->id]));
     }
 
     public function testCannotAssumeTicketTwice(): void
@@ -113,7 +118,7 @@ final class TicketFlowTest extends IntegrationTestCase
         $ticketId = $tickets->open($client, $this->ticketInput());
         $tickets->assume($first, $ticketId);
 
-        $this->expectException(DomainException::class);
+        $this->expectException(BusinessRuleException::class);
         $tickets->assume($second, $ticketId);
     }
 
@@ -164,11 +169,11 @@ final class TicketFlowTest extends IntegrationTestCase
 
         // Ainda aguardando técnico: o cliente pode completar a descrição.
         $tickets->update($client, $ticketId, $this->ticketInput(['description' => 'Atualização: agora a impressora também faz barulho estranho.']));
-        self::assertSame(1, $this->countRows('ticket_events', "ticket_id = ? AND action = 'EDITED'", [$ticketId]));
+        self::assertSame(1, $this->countRows('ticket_events', "ticket_id = ? AND action = 'ticket.edited'", [$ticketId]));
 
         $workOrders->accept($technician, $workOrderId);
         // Em atendimento o conteúdo fica travado.
-        $this->expectException(\App\Domain\AuthorizationException::class);
+        $this->expectException(BusinessRuleException::class);
         $tickets->update($client, $ticketId, $this->ticketInput());
     }
 
@@ -188,5 +193,86 @@ final class TicketFlowTest extends IntegrationTestCase
         self::assertCount(2, $repo->forTicket($ticketId, includeInternal: false));
         self::assertCount(3, $repo->forTicket($ticketId, includeInternal: true));
         self::assertSame(0, $this->countRows('ticket_comments', 'user_id = ? AND is_internal', [$client->id]));
+    }
+
+    public function testClosedTicketCanOnlyBeReopenedWithinTheWindow(): void
+    {
+        $client = $this->user(Role::Client);
+        $attendant = $this->user(Role::Attendant);
+        $tickets = $this->service(TicketService::class);
+        $ticketId = $tickets->open($client, $this->ticketInput());
+        $tickets->assume($attendant, $ticketId);
+        $tickets->resolveRemotely($attendant, $ticketId, 'Configuração corrigida por acesso remoto.');
+        $tickets->close($client, $ticketId);
+
+        $this->clock->travel('+' . (Limits::REOPEN_WINDOW_DAYS + 1) . ' days');
+
+        try {
+            $tickets->reopen($client, $ticketId, 'Voltou a dar problema depois de um mês.');
+            self::fail('Fora da janela de reabertura');
+        } catch (BusinessRuleException $e) {
+            self::assertStringContainsString('Abra um novo chamado', $e->getMessage());
+        }
+        self::assertSame('closed', $this->ticketStatus($ticketId));
+    }
+
+    public function testPriorityChangeRecalculatesDeadlineOfAvailableWorkOrder(): void
+    {
+        $client = $this->user(Role::Client);
+        $attendant = $this->user(Role::Attendant);
+        $tickets = $this->service(TicketService::class);
+        $ticketId = $tickets->open($client, $this->ticketInput(['priority' => 'low']));
+        $tickets->assume($attendant, $ticketId);
+        $workOrderId = $this->service(WorkOrderService::class)->create($attendant, $ticketId, null);
+
+        $tickets->update($attendant, $ticketId, $this->ticketInput(['priority' => 'high']));
+
+        self::assertSame('high', $this->db->fetchValue('SELECT priority FROM work_orders WHERE id = ?', [$workOrderId]));
+        self::assertSame(
+            '2026-03-10 17:00',
+            $this->db->fetchValue("SELECT to_char(deadline_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') FROM work_orders WHERE id = ?", [$workOrderId]),
+            'alta: 4 horas a partir da criação da OS',
+        );
+        self::assertSame(1, $this->countRows('ticket_events', "ticket_id = ? AND action = 'ticket.priority_changed'", [$ticketId]));
+    }
+
+    public function testClientsHaveAnHourlyLimitOfNewTickets(): void
+    {
+        $client = $this->user(Role::Client);
+        $tickets = $this->service(TicketService::class);
+        $limit = $this->config()->ticketsPerHour;
+        for ($i = 0; $i < $limit; $i++) {
+            $tickets->open($client, $this->ticketInput());
+        }
+
+        try {
+            $tickets->open($client, $this->ticketInput());
+            self::fail('Limite por hora deveria valer');
+        } catch (BusinessRuleException) {
+        }
+
+        $this->clock->travel('+61 minutes');
+        $tickets->open($client, $this->ticketInput());
+        self::assertSame($limit + 1, $this->countRows('tickets'));
+    }
+
+    public function testClientTimelineHidesInternalEvents(): void
+    {
+        $client = $this->user(Role::Client);
+        $attendant = $this->user(Role::Attendant);
+        $tickets = $this->service(TicketService::class);
+        $ticketId = $tickets->open($client, $this->ticketInput());
+        $tickets->assume($attendant, $ticketId);
+        $this->service(WorkOrderService::class)->create($attendant, $ticketId, null);
+        $this->clock->travel('+40 minutes');
+        $this->service(MaintenanceService::class)->run();
+
+        $queries = $this->service(TicketQueryService::class);
+        $type = static fn (TicketEvent $e): TicketEventType => $e->type;
+        $forClient = array_map($type, $queries->details($client, $ticketId)->events);
+        $forStaff = array_map($type, $queries->details($attendant, $ticketId)->events);
+
+        self::assertContains(TicketEventType::WorkOrderEscalated, $forStaff);
+        self::assertNotContains(TicketEventType::WorkOrderEscalated, $forClient);
     }
 }
