@@ -39,7 +39,7 @@ define('SYSTEM_VERSION', '1.0.0');
 // =====================================================
 // CONFIGURAÇÕES DE URL
 // =====================================================
-define('BASE_URL', 'http://localhost/TCC/');
+define('BASE_URL', 'http://localhost/sistema-chamados-php/');
 define('ASSETS_URL', BASE_URL . 'public/');
 
 // =====================================================
