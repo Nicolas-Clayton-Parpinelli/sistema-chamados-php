@@ -1,0 +1,76 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  qualidade:
+    name: Estilo e análise estática
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_pgsql, mbstring, fileinfo
+          coverage: none
+      - name: Instalar dependências
+        run: composer update --no-interaction --no-progress --prefer-dist
+      - name: Estilo de código (PHP-CS-Fixer)
+        run: vendor/bin/php-cs-fixer fix --dry-run --diff --using-cache=no
+      - name: Análise estática (PHPStan nível 8)
+        run: vendor/bin/phpstan analyse --no-progress --memory-limit=512M
+
+  testes:
+    name: Testes (PHPUnit + PostgreSQL)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: chamados_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/chamados_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_pgsql, mbstring, fileinfo
+          coverage: pcov
+      - name: Instalar dependências
+        run: composer update --no-interaction --no-progress --prefer-dist
+      - name: Rodar testes com cobertura
+        run: vendor/bin/phpunit --coverage-text --only-summary-for-coverage-text
+
+  docker:
+    name: Build da imagem Docker
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Construir imagem
+        run: docker build -t sistema-chamados .
+      - name: Subir com PostgreSQL e testar /health e /login
+        run: |
+          docker network create rede
+          docker run -d --name db --network rede -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=chamados postgres:16-alpine
+          for i in $(seq 1 30); do docker exec db pg_isready -U postgres && break; sleep 1; done
+          docker run -d --name app --network rede -p 8080:10000 \
+            -e DATABASE_URL=postgres://postgres:postgres@db:5432/chamados -e DEMO_MODE=true sistema-chamados
+          for i in $(seq 1 30); do curl -fs http://127.0.0.1:8080/health && break; sleep 2; done
+          curl -fs http://127.0.0.1:8080/health
+          curl -fs http://127.0.0.1:8080/login | grep -q "Entrar"
+          docker logs app | tail -n 20
