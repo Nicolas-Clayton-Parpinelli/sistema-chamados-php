@@ -1,8 +1,15 @@
-# Logs gerados em tempo de execução
-logs/
+# Dependências e caches
+/vendor/
+/.phpunit.cache/
+/.php-cs-fixer.cache
+/composer.lock.bak
 
-# Arquivos enviados pelos usuários
-public/uploads/
+# Configuração local (nunca versionar senhas)
+.env
+
+# Logs e arquivos gerados
+/logs/
+*.log
 
 # Sistema operacional e editores
 .DS_Store

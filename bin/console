@@ -1,0 +1,81 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+use App\Application;
+use App\Database\DemoSeeder;
+use App\Database\Migrator;
+use App\Domain\Role;
+use App\Repository\UserRepository;
+use App\Service\DemoService;
+use App\Service\MaintenanceService;
+use App\Support\Config;
+
+/*
+ * Comandos de linha de comando:
+ *   php bin/console migrate            aplica as migrations pendentes
+ *   php bin/console demo:seed          recria os dados de demonstração
+ *   php bin/console demo:reset-if-due  recria a demonstração se o último reset tiver mais de 24 h
+ *   php bin/console maintenance:run    escalonamento, alertas de atraso e limpeza (agendar no cron)
+ *   php bin/console admin:create NOME EMAIL   cria um administrador (senha lida do terminal)
+ */
+
+require __DIR__ . '/../vendor/autoload.php';
+
+$config = Config::fromEnvironment(__DIR__ . '/../.env');
+$container = Application::container($config);
+$command = $argv[1] ?? 'help';
+
+try {
+    switch ($command) {
+        case 'migrate':
+            $ran = $container->get(Migrator::class)->migrate();
+            echo $ran === [] ? "Nada a migrar.\n" : 'Aplicadas: ' . implode(', ', $ran) . "\n";
+            break;
+
+        case 'demo:seed':
+            $container->get(DemoService::class)->reset();
+            echo "Dados de demonstração criados. Senha das contas: " . DemoSeeder::PASSWORD . "\n";
+            break;
+
+        case 'demo:reset-if-due':
+            $reset = $container->get(DemoService::class)->resetIfDue();
+            echo $reset ? "Demonstração recriada.\n" : "Demonstração em dia (ou DEMO_MODE desligado).\n";
+            break;
+
+        case 'maintenance:run':
+            $result = $container->get(MaintenanceService::class)->run();
+            printf("OS escalonadas: %d | alertas de atraso: %d | registros limpos: %d\n", $result['escalated'], $result['overdue'], $result['cleaned']);
+            break;
+
+        case 'admin:create':
+            [$name, $email] = [$argv[2] ?? '', $argv[3] ?? ''];
+            if ($name === '' || filter_var($email, FILTER_VALIDATE_EMAIL) === false) {
+                fwrite(STDERR, "Uso: php bin/console admin:create \"Nome\" email@empresa.com\n");
+                exit(1);
+            }
+            echo 'Senha (mín. 8 caracteres, letras e números): ';
+            $password = trim((string) fgets(STDIN));
+            if (strlen($password) < 8 || !preg_match('/[A-Za-z]/', $password) || !preg_match('/\d/', $password)) {
+                fwrite(STDERR, "Senha fraca.\n");
+                exit(1);
+            }
+            $id = $container->get(UserRepository::class)->create([
+                'name' => $name,
+                'email' => mb_strtolower($email),
+                'password_hash' => password_hash($password, PASSWORD_DEFAULT),
+                'role' => Role::Admin->value,
+                'company_id' => null,
+                'phone' => null,
+            ]);
+            echo "Administrador #{$id} criado.\n";
+            break;
+
+        default:
+            echo "Comandos: migrate | demo:seed | demo:reset-if-due | maintenance:run | admin:create\n";
+    }
+} catch (Throwable $e) {
+    fwrite(STDERR, '[erro] ' . $e->getMessage() . "\n");
+    exit(1);
+}

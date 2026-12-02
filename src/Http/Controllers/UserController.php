@@ -1,0 +1,85 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Http\Controllers;
+
+use App\Domain\NotFoundException;
+use App\Http\Request;
+use App\Http\Response;
+use App\Repository\CompanyRepository;
+use App\Repository\UserRepository;
+use App\Security\Auth;
+use App\Security\Session;
+use App\Service\UserService;
+use App\Support\Paginator;
+use App\View\View;
+
+final class UserController extends Controller
+{
+    public function __construct(
+        View $view,
+        Session $session,
+        Auth $auth,
+        private readonly UserService $service,
+        private readonly UserRepository $users,
+        private readonly CompanyRepository $companies,
+    ) {
+        parent::__construct($view, $session, $auth);
+    }
+
+    public function index(Request $request): Response
+    {
+        $filters = [
+            'search' => mb_substr($request->query('q'), 0, 100),
+            'role' => $request->query('role'),
+            'status' => $request->query('status'),
+        ];
+        $paginator = new Paginator($this->users->count($filters), $request->queryInt('page', 1), 20);
+
+        return $this->render('pages/users/index', [
+            'users' => $this->users->list($filters, $paginator->perPage, $paginator->offset()),
+            'paginator' => $paginator,
+            'filters' => $filters,
+            'query' => ['q' => $filters['search'], 'role' => $filters['role'], 'status' => $filters['status']],
+        ]);
+    }
+
+    public function create(Request $request): Response
+    {
+        return $this->render('pages/users/form', ['editing' => null, 'companies' => $this->companies->allActive(), 'protected' => false]);
+    }
+
+    public function store(Request $request): Response
+    {
+        $this->service->create($this->user(), $request->all());
+
+        return $this->redirect('/users', 'Usuário cadastrado.');
+    }
+
+    public function edit(Request $request): Response
+    {
+        $editing = $this->users->find($request->paramInt('id')) ?? throw new NotFoundException('Usuário não encontrado.');
+
+        return $this->render('pages/users/form', [
+            'editing' => $editing,
+            'companies' => $this->companies->allActive(),
+            'protected' => $this->service->isProtected($editing),
+        ]);
+    }
+
+    public function update(Request $request): Response
+    {
+        $this->service->update($this->user(), $request->paramInt('id'), $request->all());
+
+        return $this->redirect('/users', 'Usuário atualizado.');
+    }
+
+    public function toggle(Request $request): Response
+    {
+        $activate = $request->boolean('active');
+        $this->service->setActive($this->user(), $request->paramInt('id'), $activate);
+
+        return $this->redirect('/users', $activate ? 'Usuário reativado.' : 'Usuário desativado. Ele não consegue mais entrar no sistema.');
+    }
+}
