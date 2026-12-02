@@ -53,10 +53,10 @@ final class MaintenanceTest extends IntegrationTestCase
     {
         $maintenance = $this->service(MaintenanceService::class);
 
-        self::assertTrue($maintenance->runIfDue(5));
-        self::assertFalse($maintenance->runIfDue(5));
-        $this->clock->travel('+6 minutes');
-        self::assertTrue($maintenance->runIfDue(5));
+        self::assertTrue($maintenance->runIfDue());
+        self::assertFalse($maintenance->runIfDue());
+        $this->clock->travel('+' . (MaintenanceService::INTERVAL_MINUTES + 1) . ' minutes');
+        self::assertTrue($maintenance->runIfDue());
     }
 
     public function testCleansOldReadNotifications(): void

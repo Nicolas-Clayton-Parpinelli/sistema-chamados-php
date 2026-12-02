@@ -42,7 +42,7 @@ final class AuditController extends Controller
             'paginator' => $paginator,
             'actions' => $this->logs->actionsInUse(),
             'action' => $action,
-            'query' => ['action' => $action?->value ?? ''],
+            'query' => ['action' => $action->value ?? ''],
         ]);
     }
 }

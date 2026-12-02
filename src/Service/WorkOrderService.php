@@ -357,7 +357,7 @@ final class WorkOrderService
         if ($member->isPrimary()) {
             $promoted = $this->workOrders->promoteOldestSupport($workOrder->id);
             if ($promoted !== null) {
-                $name = $this->users->find($promoted)?->name ?? 'Técnico';
+                $name = $this->users->find($promoted)->name ?? 'Técnico';
                 $this->events->record($ticket->id, TicketEventType::TechnicianPromoted, "{$name} passou a ser o técnico principal", workOrderId: $workOrder->id);
                 $this->notifier->notify([$promoted], $ticket->id, NotificationType::TechnicianPromoted, "Você agora é o técnico principal da {$workOrder->code()}.");
             }

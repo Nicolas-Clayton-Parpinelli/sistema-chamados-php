@@ -228,13 +228,15 @@ final class TicketRepository
             $where[] = 't.status = ?';
             $params[] = $status;
         }
-        if (Priority::tryFrom($filters['priority'] ?? '') !== null) {
+        $priority = Priority::tryFrom($filters['priority'] ?? '');
+        if ($priority !== null) {
             $where[] = 't.priority = ?';
-            $params[] = $filters['priority'];
+            $params[] = $priority->value;
         }
-        if (Category::tryFrom($filters['category'] ?? '') !== null) {
+        $category = Category::tryFrom($filters['category'] ?? '');
+        if ($category !== null) {
             $where[] = 't.category = ?';
-            $params[] = $filters['category'];
+            $params[] = $category->value;
         }
         if (($filters['scope'] ?? '') === 'mine') {
             $where[] = 't.assigned_to = ?';

@@ -84,7 +84,7 @@ final class UserRepository
     {
         return array_map(
             User::fromRow(...),
-            $this->db->fetchAll(self::SELECT . ' WHERE u.is_active AND u.role IN (' . Sql::in($roles) . ') ORDER BY u.name'),
+            $this->db->fetchAll(self::SELECT . ' WHERE u.is_active AND u.role IN (' . Sql::in(array_values($roles)) . ') ORDER BY u.name'),
         );
     }
 
@@ -93,7 +93,7 @@ final class UserRepository
      */
     public function activeIdsByRole(Role ...$roles): array
     {
-        $rows = $this->db->fetchAll('SELECT id FROM users WHERE is_active AND role IN (' . Sql::in($roles) . ')');
+        $rows = $this->db->fetchAll('SELECT id FROM users WHERE is_active AND role IN (' . Sql::in(array_values($roles)) . ')');
 
         return array_map(static fn (array $r): int => (int) $r['id'], $rows);
     }
@@ -179,9 +179,10 @@ final class UserRepository
             $term = '%' . like_escape($search) . '%';
             array_push($params, $term, $term);
         }
-        if (Role::tryFrom($filters['role'] ?? '') !== null) {
+        $role = Role::tryFrom($filters['role'] ?? '');
+        if ($role !== null) {
             $where[] = 'u.role = ?';
-            $params[] = $filters['role'];
+            $params[] = $role->value;
         }
         if (($filters['status'] ?? '') === 'active') {
             $where[] = 'u.is_active';
