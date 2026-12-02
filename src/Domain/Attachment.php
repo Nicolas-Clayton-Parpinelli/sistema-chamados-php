@@ -38,8 +38,9 @@ final class Attachment
         );
     }
 
-    public function isImage(): bool
+    /** Imagens e PDF abrem no navegador (com CSP restrita); os demais tipos são sempre baixados. */
+    public function opensInBrowser(): bool
     {
-        return str_starts_with($this->mimeType, 'image/');
+        return str_starts_with($this->mimeType, 'image/') || $this->mimeType === 'application/pdf';
     }
 }

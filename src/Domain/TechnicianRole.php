@@ -12,7 +12,7 @@ enum TechnicianRole: string
     public function label(): string
     {
         return match ($this) {
-            self::Primary => 'Principal',
+            self::Primary => 'Técnico principal',
             self::Support => 'Apoio',
         };
     }

@@ -5,33 +5,18 @@ declare(strict_types=1);
 namespace App\Support;
 
 use DateTimeImmutable;
-use DateTimeZone;
 
 /**
- * Fonte única do "agora" (sempre em UTC). Nos testes, o relógio pode ser congelado.
+ * Fonte única do "agora" (sempre em UTC). Toda gravação de data passa por aqui,
+ * então os testes podem congelar e avançar o tempo (ver tests/Support/FrozenClock).
  */
-class Clock
+abstract class Clock
 {
-    private ?DateTimeImmutable $frozen = null;
-
-    public function now(): DateTimeImmutable
-    {
-        return $this->frozen ?? new DateTimeImmutable('now', new DateTimeZone('UTC'));
-    }
-
-    public function freeze(DateTimeImmutable $moment): void
-    {
-        $this->frozen = $moment->setTimezone(new DateTimeZone('UTC'));
-    }
-
-    public function travel(string $modifier): void
-    {
-        $this->freeze($this->now()->modify($modifier));
-    }
+    abstract public function now(): DateTimeImmutable;
 
     /** Formato aceito pelo PostgreSQL para timestamptz. */
-    public function sql(?DateTimeImmutable $moment = null): string
+    final public function sql(?DateTimeImmutable $moment = null): string
     {
-        return ($moment ?? $this->now())->format('Y-m-d H:i:sP');
+        return ($moment ?? $this->now())->format('Y-m-d H:i:s.uP');
     }
 }

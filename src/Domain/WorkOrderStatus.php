@@ -35,4 +35,30 @@ enum WorkOrderStatus: string
     {
         return $this === self::Available || $this === self::InProgress;
     }
+
+    /**
+     * @return list<self>
+     */
+    public function allowedTransitions(): array
+    {
+        return match ($this) {
+            self::Available => [self::InProgress, self::Cancelled],
+            // Volta a "disponível" quando todos os técnicos saem.
+            self::InProgress => [self::Completed, self::Available, self::Cancelled],
+            self::Completed, self::Cancelled => [],
+        };
+    }
+
+    public function canTransitionTo(self $target): bool
+    {
+        return in_array($target, $this->allowedTransitions(), true);
+    }
+
+    /**
+     * @return list<self>
+     */
+    public static function activeCases(): array
+    {
+        return [self::Available, self::InProgress];
+    }
 }

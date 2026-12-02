@@ -13,10 +13,12 @@ final class WorkOrderMember
         public readonly string $name,
         public readonly ?string $phone,
         public readonly TechnicianRole $role,
-        public readonly bool $completed,
+        public readonly MemberStatus $status,
         public readonly ?string $notes,
         public readonly DateTimeImmutable $joinedAt,
         public readonly ?DateTimeImmutable $completedAt,
+        public readonly ?DateTimeImmutable $leftAt = null,
+        public readonly ?string $leaveReason = null,
     ) {
     }
 
@@ -30,10 +32,28 @@ final class WorkOrderMember
             name: (string) $row['name'],
             phone: isset($row['phone']) ? (string) $row['phone'] : null,
             role: TechnicianRole::from((string) $row['role']),
-            completed: $row['status'] === 'completed',
+            status: MemberStatus::from((string) $row['status']),
             notes: isset($row['notes']) ? (string) $row['notes'] : null,
             joinedAt: new DateTimeImmutable((string) $row['joined_at']),
             completedAt: isset($row['completed_at']) ? new DateTimeImmutable((string) $row['completed_at']) : null,
+            leftAt: isset($row['left_at']) ? new DateTimeImmutable((string) $row['left_at']) : null,
+            leaveReason: isset($row['leave_reason']) ? (string) $row['leave_reason'] : null,
         );
+    }
+
+    public function isCompleted(): bool
+    {
+        return $this->status === MemberStatus::Completed;
+    }
+
+    /** Ainda faz parte da equipe (não saiu). */
+    public function isCurrent(): bool
+    {
+        return $this->status !== MemberStatus::Left;
+    }
+
+    public function isPrimary(): bool
+    {
+        return $this->role === TechnicianRole::Primary && $this->isCurrent();
     }
 }

@@ -19,6 +19,9 @@ final class Config
         public readonly string $appName,
         public readonly int $sessionLifetime,
         public readonly int $maxUploadBytes,
+        public readonly bool $trustProxy = false,
+        public readonly int $sessionAbsoluteLifetime = 43200,
+        public readonly int $ticketsPerHour = 30,
     ) {
     }
 
@@ -29,22 +32,22 @@ final class Config
         }
 
         $environment = self::env('APP_ENV', 'production');
+        $demoMode = self::bool(self::env('DEMO_MODE', 'false'));
 
         return new self(
             environment: $environment,
             debug: self::bool(self::env('APP_DEBUG', $environment === 'production' ? 'false' : 'true')),
-            demoMode: self::bool(self::env('DEMO_MODE', 'false')),
+            demoMode: $demoMode,
             databaseUrl: self::env('DATABASE_URL', ''),
             timezone: self::env('APP_TIMEZONE', 'America/Sao_Paulo'),
             appName: self::env('APP_NAME', 'Central de Chamados'),
             sessionLifetime: (int) self::env('SESSION_LIFETIME', '7200'),
-            maxUploadBytes: (int) self::env('MAX_UPLOAD_BYTES', (string) (5 * 1024 * 1024)),
+            // Na demonstração pública os anexos são menores, para ninguém lotar o banco gratuito.
+            maxUploadBytes: (int) self::env('MAX_UPLOAD_BYTES', (string) ($demoMode ? 1024 * 1024 : 5 * 1024 * 1024)),
+            trustProxy: self::bool(self::env('TRUST_PROXY', 'false')),
+            sessionAbsoluteLifetime: (int) self::env('SESSION_ABSOLUTE_LIFETIME', '43200'),
+            ticketsPerHour: (int) self::env('TICKETS_PER_HOUR', $demoMode ? '10' : '30'),
         );
-    }
-
-    public function isProduction(): bool
-    {
-        return $this->environment === 'production';
     }
 
     public static function env(string $key, string $default = ''): string

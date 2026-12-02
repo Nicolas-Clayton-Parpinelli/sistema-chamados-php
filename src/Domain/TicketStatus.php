@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace App\Domain;
 
 /**
- * Ciclo de vida do chamado. As transições permitidas ficam centralizadas aqui,
- * então nenhuma tela ou serviço consegue colocar um chamado num estado inválido.
+ * Ciclo de vida do chamado. As transições permitidas ficam centralizadas aqui e são
+ * impostas por TicketRepository::transition(), que recusa qualquer mudança fora desta tabela.
  */
 enum TicketStatus: string
 {
@@ -86,5 +86,16 @@ enum TicketStatus: string
     public static function activeCases(): array
     {
         return array_values(array_filter(self::cases(), static fn (self $s): bool => $s->isActive()));
+    }
+
+
+    /**
+     * Aguardando triagem (aberto ou reaberto).
+     *
+     * @return list<self>
+     */
+    public static function queueCases(): array
+    {
+        return [self::Open, self::Reopened];
     }
 }

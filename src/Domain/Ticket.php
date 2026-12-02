@@ -33,6 +33,7 @@ final class Ticket
         public readonly ?DateTimeImmutable $resolvedAt,
         public readonly ?DateTimeImmutable $closedAt,
         public readonly ?int $activeWorkOrderId = null,
+        public readonly ?DateTimeImmutable $assumedAt = null,
     ) {
     }
 
@@ -63,12 +64,18 @@ final class Ticket
             resolvedAt: isset($row['resolved_at']) ? new DateTimeImmutable((string) $row['resolved_at']) : null,
             closedAt: isset($row['closed_at']) ? new DateTimeImmutable((string) $row['closed_at']) : null,
             activeWorkOrderId: isset($row['active_work_order_id']) ? (int) $row['active_work_order_id'] : null,
+            assumedAt: isset($row['assumed_at']) ? new DateTimeImmutable((string) $row['assumed_at']) : null,
         );
     }
 
     /** Código amigável exibido na interface, ex.: CH-00042. */
     public function code(): string
     {
-        return sprintf('CH-%05d', $this->id);
+        return self::formatCode($this->id);
+    }
+
+    public static function formatCode(int $id): string
+    {
+        return sprintf('CH-%05d', $id);
     }
 }

@@ -11,7 +11,7 @@ final class Notification
     public function __construct(
         public readonly int $id,
         public readonly ?int $ticketId,
-        public readonly string $type,
+        public readonly NotificationType $type,
         public readonly string $message,
         public readonly bool $isRead,
         public readonly DateTimeImmutable $createdAt,
@@ -26,7 +26,7 @@ final class Notification
         return new self(
             id: (int) $row['id'],
             ticketId: isset($row['ticket_id']) ? (int) $row['ticket_id'] : null,
-            type: (string) $row['type'],
+            type: NotificationType::from((string) $row['type']),
             message: (string) $row['message'],
             isRead: $row['read_at'] !== null,
             createdAt: new DateTimeImmutable((string) $row['created_at']),

@@ -61,7 +61,12 @@ final class WorkOrder
 
     public function code(): string
     {
-        return sprintf('OS-%05d', $this->id);
+        return self::formatCode($this->id);
+    }
+
+    public static function formatCode(int $id): string
+    {
+        return sprintf('OS-%05d', $id);
     }
 
     public function isOverdue(DateTimeImmutable $now): bool
@@ -69,10 +74,11 @@ final class WorkOrder
         return $this->status->isActive() && $this->deadlineAt < $now;
     }
 
+    /** Técnico que está na equipe agora (quem saiu não conta). */
     public function member(int $technicianId): ?WorkOrderMember
     {
         foreach ($this->team as $member) {
-            if ($member->technicianId === $technicianId) {
+            if ($member->technicianId === $technicianId && $member->isCurrent()) {
                 return $member;
             }
         }
@@ -83,11 +89,19 @@ final class WorkOrder
     public function primary(): ?WorkOrderMember
     {
         foreach ($this->team as $member) {
-            if ($member->role === TechnicianRole::Primary) {
+            if ($member->isPrimary()) {
                 return $member;
             }
         }
 
         return null;
+    }
+
+    /**
+     * @return list<WorkOrderMember>
+     */
+    public function currentTeam(): array
+    {
+        return array_values(array_filter($this->team, static fn (WorkOrderMember $m): bool => $m->isCurrent()));
     }
 }

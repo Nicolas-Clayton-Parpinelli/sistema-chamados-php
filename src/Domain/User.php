@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace App\Domain;
 
+use DateTimeImmutable;
+
 /**
- * Usuário autenticado (imutável). Montado a partir da linha da tabela users.
+ * Usuário (imutável). Montado a partir da linha da tabela users com o nome e a situação da empresa.
  */
 final class User
 {
@@ -18,6 +20,8 @@ final class User
         public readonly bool $isActive,
         public readonly ?string $phone = null,
         public readonly ?string $companyName = null,
+        public readonly bool $companyActive = true,
+        public readonly ?DateTimeImmutable $lastLoginAt = null,
     ) {
     }
 
@@ -35,12 +39,17 @@ final class User
             isActive: (bool) $row['is_active'],
             phone: isset($row['phone']) ? (string) $row['phone'] : null,
             companyName: isset($row['company_name']) ? (string) $row['company_name'] : null,
+            companyActive: !isset($row['company_active']) || (bool) $row['company_active'],
+            lastLoginAt: isset($row['last_login_at']) ? new DateTimeImmutable((string) $row['last_login_at']) : null,
         );
     }
 
-    public function is(Role ...$roles): bool
+    /**
+     * Pode usar o sistema: conta ativa e, se for cliente, empresa ativa.
+     */
+    public function canSignIn(): bool
     {
-        return in_array($this->role, $roles, true);
+        return $this->isActive && ($this->role !== Role::Client || $this->companyActive);
     }
 
     public function firstName(): string

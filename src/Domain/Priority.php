@@ -46,13 +46,4 @@ enum Priority: string
         return $start->add(new DateInterval('PT' . $this->slaHours() . 'H'));
     }
 
-    /** Peso para ordenação: alta primeiro. */
-    public function weight(): int
-    {
-        return match ($this) {
-            self::High => 1,
-            self::Medium => 2,
-            self::Low => 3,
-        };
-    }
 }
