@@ -103,7 +103,7 @@ final class WorkOrderController extends Controller
         $ticketId = $this->service->get($this->user(), $id)->ticketId;
         $this->service->leave($this->user(), $id, $request->input('reason'));
 
-        return $this->redirect('/work-orders?tab=mine', "Você saiu da OS do chamado CH-" . sprintf('%05d', $ticketId) . '. O atendente foi avisado.');
+        return $this->redirect('/work-orders?tab=mine', 'Você saiu da OS do chamado CH-' . sprintf('%05d', $ticketId) . '. O atendente foi avisado.');
     }
 
     public function complete(Request $request): Response

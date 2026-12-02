@@ -36,7 +36,7 @@ try {
 
         case 'demo:seed':
             $container->get(DemoService::class)->reset();
-            echo "Dados de demonstração criados. Senha das contas: " . DemoSeeder::PASSWORD . "\n";
+            echo 'Dados de demonstração criados. Senha das contas: ' . DemoSeeder::PASSWORD . "\n";
             break;
 
         case 'demo:reset-if-due':

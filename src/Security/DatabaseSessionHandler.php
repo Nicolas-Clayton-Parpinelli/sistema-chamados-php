@@ -32,7 +32,7 @@ final class DatabaseSessionHandler implements SessionHandlerInterface
     public function read(string $id): string
     {
         $payload = $this->db->fetchValue(
-            "SELECT payload FROM sessions WHERE id = ? AND last_activity > now() - make_interval(secs => ?)",
+            'SELECT payload FROM sessions WHERE id = ? AND last_activity > now() - make_interval(secs => ?)',
             [$id, $this->lifetime],
         );
 
