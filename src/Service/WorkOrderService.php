@@ -5,16 +5,21 @@ declare(strict_types=1);
 namespace App\Service;
 
 use App\Database\Database;
-use App\Domain\AuthorizationException;
-use App\Domain\DomainException;
-use App\Domain\NotFoundException;
+use App\Domain\DepartureOutcome;
+use App\Domain\Limits;
+use App\Domain\NotificationType;
 use App\Domain\Role;
 use App\Domain\TechnicianRole;
 use App\Domain\Ticket;
+use App\Domain\TicketEventType;
 use App\Domain\TicketStatus;
 use App\Domain\User;
 use App\Domain\WorkOrder;
+use App\Domain\WorkOrderMember;
 use App\Domain\WorkOrderStatus;
+use App\Exception\AuthorizationException;
+use App\Exception\BusinessRuleException;
+use App\Exception\NotFoundException;
 use App\Repository\TicketEventRepository;
 use App\Repository\TicketRepository;
 use App\Repository\UserRepository;
@@ -26,8 +31,11 @@ use App\Support\Validator;
 /**
  * Ciclo de vida da ordem de serviço: criação, aceite (o primeiro técnico vira o principal),
  * equipe com apoio, saída de técnicos, conclusão por partes e cancelamento.
+ *
+ * Toda operação trava primeiro o chamado e depois a OS. Como o chamado é sempre o primeiro,
+ * duas ações simultâneas nunca esperam uma pela outra em ordem cruzada (sem deadlock).
  */
-class WorkOrderService
+final class WorkOrderService
 {
     public const MAX_TECHNICIANS = 5;
 
@@ -46,13 +54,7 @@ class WorkOrderService
     public function get(User $viewer, int $id): WorkOrder
     {
         $workOrder = $this->workOrders->find($id);
-        if ($workOrder === null || !$this->policy->viewWorkOrders($viewer)) {
-            throw new NotFoundException('Ordem de serviço não encontrada.');
-        }
-        if ($viewer->role === Role::Technician
-            && $workOrder->status !== WorkOrderStatus::Available
-            && $workOrder->member($viewer->id) === null
-        ) {
+        if ($workOrder === null || !$this->policy->viewWorkOrder($viewer, $workOrder)) {
             throw new NotFoundException('Ordem de serviço não encontrada.');
         }
 
@@ -61,340 +63,341 @@ class WorkOrderService
 
     public function create(User $actor, int $ticketId, ?string $notes): int
     {
-        $notes = $notes !== null && trim($notes) !== '' ? trim($notes) : null;
         $v = new Validator(['notes' => (string) $notes]);
-        $v->maxLength('notes', 2000, 'As orientações');
+        $v->field('notes', 'as orientações')->length(0, Limits::NOTES_MAX);
         $v->assertValid();
+        $notes = $v->nullable('notes');
 
-        [$workOrderId, $ticket] = $this->db->transaction(function () use ($actor, $ticketId, $notes): array {
-            $this->tickets->lockStatus($ticketId) ?? throw new NotFoundException('Chamado não encontrado.');
-            $ticket = $this->tickets->find($ticketId) ?? throw new NotFoundException();
+        return $this->db->transaction(function () use ($actor, $ticketId, $notes): int {
+            $this->tickets->lock($ticketId) ?? throw new NotFoundException('Chamado não encontrado.');
+            $ticket = $this->tickets->find($ticketId) ?? throw new NotFoundException('Chamado não encontrado.');
             if (!$this->policy->createWorkOrder($actor, $ticket)) {
-                throw new DomainException('A OS só pode ser criada para um chamado em triagem e sem OS ativa.');
+                throw new BusinessRuleException('A OS só pode ser criada para um chamado em triagem e sem OS ativa.');
             }
 
             $deadline = $ticket->priority->deadlineFrom($this->clock->now());
-            $id = $this->workOrders->create([
-                'ticket_id' => $ticketId,
-                'created_by' => $actor->id,
-                'priority' => $ticket->priority->value,
-                'deadline_at' => $this->clock->sql($deadline),
-                'notes' => $notes,
-            ]);
-            $this->tickets->changeStatus($ticketId, TicketStatus::AwaitingTechnician);
+            $id = $this->workOrders->create($ticket->id, $actor->id, $ticket->priority, $this->clock->sql($deadline), $notes);
+            $this->tickets->transition($ticket->id, $ticket->status, TicketStatus::AwaitingTechnician);
+            $code = WorkOrder::formatCode($id);
             $this->events->record(
-                $ticketId,
-                $actor->id,
-                'WO_CREATED',
-                sprintf('OS-%05d criada (prazo de %dh pela prioridade %s)', $id, $ticket->priority->slaHours(), mb_strtolower($ticket->priority->label())),
-                $ticket->status->value,
-                TicketStatus::AwaitingTechnician->value,
-                $id,
+                $ticket->id,
+                TicketEventType::WorkOrderCreated,
+                sprintf('%s criada (prazo de %dh pela prioridade %s)', $code, $ticket->priority->slaHours(), mb_strtolower($ticket->priority->label())),
+                actorId: $actor->id,
+                from: $ticket->status,
+                to: TicketStatus::AwaitingTechnician,
+                workOrderId: $id,
             );
 
-            return [$id, $ticket];
+            $this->notifier->notifyTechnicians($ticket->id, NotificationType::WorkOrderAvailable, "Nova {$code} disponível: {$ticket->title} ({$ticket->companyName}).");
+            $this->notifier->notifyCompany($ticket->companyId, $ticket->id, NotificationType::WorkOrderCreated, "Seu chamado {$ticket->code()} foi encaminhado para a equipe técnica.");
+
+            return $id;
         });
-
-        $code = sprintf('OS-%05d', $workOrderId);
-        $this->notifier->notifyTechnicians($ticket->id, 'work_order_available', "Nova {$code} disponível: {$ticket->title} ({$ticket->companyName}).");
-        $this->notifier->notifyCompany($ticket->companyId, $ticket->id, 'work_order_created', "Seu chamado {$ticket->code()} foi encaminhado para a equipe técnica.");
-
-        return $workOrderId;
     }
 
     /**
-     * Aceite com trava de linha: se dois técnicos clicarem juntos, só o primeiro leva.
+     * Aceite com trava de linha: se dois técnicos clicarem juntos, o segundo recebe um aviso claro.
      */
     public function accept(User $actor, int $workOrderId): void
     {
-        if ($actor->role !== Role::Technician) {
-            throw new AuthorizationException('Apenas técnicos podem aceitar ordens de serviço.');
-        }
-
-        $ticket = $this->db->transaction(function () use ($actor, $workOrderId): Ticket {
-            $row = $this->workOrders->lock($workOrderId) ?? throw new NotFoundException('Ordem de serviço não encontrada.');
-            if ($row['status'] !== WorkOrderStatus::Available->value) {
-                throw new DomainException('Esta OS já foi aceita por outro técnico.');
+        $this->inLockedWorkOrder($workOrderId, function (Ticket $ticket, WorkOrder $workOrder) use ($actor): void {
+            if (!$this->policy->acceptWorkOrder($actor, $workOrder)) {
+                throw $actor->role === Role::Technician
+                    ? new BusinessRuleException('Esta OS já foi aceita por outro técnico.')
+                    : new AuthorizationException('Apenas técnicos podem aceitar ordens de serviço.');
             }
-            $ticketId = (int) $row['ticket_id'];
-            $this->tickets->lockStatus($ticketId);
-            $now = $this->clock->sql();
 
-            $this->workOrders->addMember($workOrderId, $actor->id, TechnicianRole::Primary->value, $now);
-            $this->workOrders->changeStatus($workOrderId, WorkOrderStatus::InProgress, ['accepted_at' => $now]);
-            $this->tickets->changeStatus($ticketId, TicketStatus::InProgress);
+            $this->workOrders->addMember($workOrder->id, $actor->id, TechnicianRole::Primary);
+            $this->workOrders->transition($workOrder->id, WorkOrderStatus::Available, WorkOrderStatus::InProgress, ['accepted_at' => $this->clock->sql()]);
+            $this->tickets->transition($ticket->id, $ticket->status, TicketStatus::InProgress);
             $this->events->record(
-                $ticketId,
-                $actor->id,
-                'WO_ACCEPTED',
-                "{$actor->name} aceitou a OS e é o técnico principal",
-                TicketStatus::AwaitingTechnician->value,
-                TicketStatus::InProgress->value,
-                $workOrderId,
+                $ticket->id,
+                TicketEventType::WorkOrderAccepted,
+                "{$actor->name} aceitou a {$workOrder->code()} e é o técnico principal",
+                actorId: $actor->id,
+                from: $ticket->status,
+                to: TicketStatus::InProgress,
+                workOrderId: $workOrder->id,
             );
 
-            return $this->tickets->find($ticketId) ?? throw new NotFoundException();
+            $this->notifier->notifyCompany($ticket->companyId, $ticket->id, NotificationType::WorkOrderAccepted, "O técnico {$actor->name} vai atender o chamado {$ticket->code()}.");
+            $this->notifier->notify([$ticket->assignedTo], $ticket->id, NotificationType::WorkOrderAccepted, "{$workOrder->code()} aceita por {$actor->name}.");
         });
-
-        $this->notifier->notifyCompany($ticket->companyId, $ticket->id, 'work_order_accepted', "O técnico {$actor->name} vai atender o chamado {$ticket->code()}.");
-        $this->notifier->notify([$ticket->assignedTo], $ticket->id, 'work_order_accepted', sprintf('OS-%05d aceita por %s.', $workOrderId, $actor->name));
     }
 
     public function addTechnician(User $actor, int $workOrderId, int $technicianId): void
     {
-        $workOrder = $this->db->transaction(function () use ($actor, $workOrderId, $technicianId): WorkOrder {
-            $this->workOrders->lock($workOrderId) ?? throw new NotFoundException('Ordem de serviço não encontrada.');
-            $workOrder = $this->get($actor, $workOrderId);
+        $this->inLockedWorkOrder($workOrderId, function (Ticket $ticket, WorkOrder $workOrder) use ($actor, $technicianId): void {
             if (!$this->policy->addTechnician($actor, $workOrder)) {
                 throw new AuthorizationException('Só o técnico principal ou a equipe de atendimento podem chamar apoio.');
             }
             $technician = $this->users->find($technicianId);
             if ($technician === null || $technician->role !== Role::Technician || !$technician->isActive) {
-                throw new DomainException('Selecione um técnico ativo.');
+                throw new BusinessRuleException('Selecione um técnico ativo.');
             }
             if ($workOrder->member($technicianId) !== null) {
-                throw new DomainException("{$technician->name} já está nesta OS.");
+                throw new BusinessRuleException("{$technician->name} já está nesta OS.");
             }
-            if (count($workOrder->team) >= self::MAX_TECHNICIANS) {
-                throw new DomainException('Limite de ' . self::MAX_TECHNICIANS . ' técnicos por OS atingido.');
+            if (count($workOrder->currentTeam()) >= self::MAX_TECHNICIANS) {
+                throw new BusinessRuleException('Limite de ' . self::MAX_TECHNICIANS . ' técnicos por OS atingido.');
             }
-            $this->workOrders->addMember($workOrderId, $technicianId, TechnicianRole::Support->value, $this->clock->sql());
-            $this->events->record($workOrder->ticketId, $actor->id, 'TECHNICIAN_ADDED', "{$technician->name} entrou como apoio", null, null, $workOrderId);
 
-            return $workOrder;
+            $this->workOrders->addMember($workOrder->id, $technicianId, TechnicianRole::Support);
+            $this->events->record(
+                $ticket->id,
+                TicketEventType::TechnicianAdded,
+                "{$technician->name} entrou como apoio",
+                actorId: $actor->id,
+                workOrderId: $workOrder->id,
+            );
+            $this->notifier->notify(
+                [$technicianId],
+                $ticket->id,
+                NotificationType::TechnicianAdded,
+                "Você foi chamado como apoio na {$workOrder->code()}: {$workOrder->ticketTitle}.",
+            );
         });
-
-        $this->notifier->notify(
-            [$technicianId],
-            $workOrder->ticketId,
-            'technician_added',
-            "Você foi chamado como apoio na {$workOrder->code()}: {$workOrder->ticketTitle}.",
-        );
     }
 
-    public function removeTechnician(User $actor, int $workOrderId, int $technicianId, string $reason): void
+    public function removeTechnician(User $actor, int $workOrderId, int $technicianId, string $reason): DepartureOutcome
     {
-        $reason = $this->requireReason($reason, 'O motivo da remoção');
-        $workOrder = $this->get($actor, $workOrderId);
-        if (!$this->policy->removeTechnician($actor, $workOrder)) {
-            throw new AuthorizationException();
-        }
-        $this->departure($actor, $workOrderId, $technicianId, "removido por {$actor->name}: {$reason}");
-        $this->notifier->notify(
-            [$technicianId],
-            $workOrder->ticketId,
-            'technician_removed',
-            "Você foi removido da {$workOrder->code()}. Motivo: {$reason}",
-        );
+        $reason = Validator::text($reason, 'o motivo da remoção', Limits::REASON_MIN);
+
+        return $this->inLockedWorkOrder($workOrderId, function (Ticket $ticket, WorkOrder $workOrder) use ($actor, $technicianId, $reason): DepartureOutcome {
+            if (!$this->policy->removeTechnician($actor, $workOrder)) {
+                throw new AuthorizationException('Só a equipe de atendimento pode remover técnicos.');
+            }
+            $outcome = $this->departure($actor, $ticket, $workOrder, $technicianId, $reason, TicketEventType::TechnicianRemoved, "removido(a) por {$actor->name}");
+            $this->notifier->notify(
+                [$technicianId],
+                $ticket->id,
+                NotificationType::TechnicianRemoved,
+                "Você foi removido da {$workOrder->code()}. Motivo: {$reason}",
+            );
+
+            return $outcome;
+        });
     }
 
     /**
-     * Técnico sai da OS no meio do atendimento (ex.: urgência pessoal) e a equipe de atendimento é avisada.
+     * Técnico sai da OS no meio do atendimento (ex.: urgência pessoal) e o atendente é avisado.
      */
-    public function leave(User $actor, int $workOrderId, string $reason): void
+    public function leave(User $actor, int $workOrderId, string $reason): DepartureOutcome
     {
-        $reason = $this->requireReason($reason, 'O motivo da saída');
-        $workOrder = $this->get($actor, $workOrderId);
-        if (!$this->policy->leaveWorkOrder($actor, $workOrder)) {
-            throw new DomainException('Você não está atuando nesta OS.');
-        }
-        $this->departure($actor, $workOrderId, $actor->id, "saiu da OS: {$reason}");
+        $reason = Validator::text($reason, 'o motivo da saída', Limits::REASON_MIN);
 
-        $ticket = $this->tickets->find($workOrder->ticketId);
-        $message = "{$actor->name} saiu da {$workOrder->code()}. Motivo: {$reason}";
-        if ($ticket?->assignedTo !== null) {
-            $this->notifier->notify([$ticket->assignedTo], $workOrder->ticketId, 'technician_left', $message);
-        } else {
-            $this->notifier->notifyStaff($workOrder->ticketId, 'technician_left', $message);
-        }
+        return $this->inLockedWorkOrder($workOrderId, function (Ticket $ticket, WorkOrder $workOrder) use ($actor, $reason): DepartureOutcome {
+            if (!$this->policy->leaveWorkOrder($actor, $workOrder)) {
+                throw new BusinessRuleException('Você não tem uma parte pendente nesta OS.');
+            }
+            $outcome = $this->departure($actor, $ticket, $workOrder, $actor->id, $reason, TicketEventType::TechnicianLeft, 'saiu da OS');
+            $this->notifier->notifyOwnerOrStaff(
+                $ticket->assignedTo,
+                $ticket->id,
+                NotificationType::TechnicianLeft,
+                "{$actor->name} saiu da {$workOrder->code()}. Motivo: {$reason}",
+            );
+
+            return $outcome;
+        });
     }
 
-    public function completePart(User $actor, int $workOrderId, string $notes): void
+    /**
+     * Cada técnico conclui a própria parte com um relatório. Quando o último conclui, a OS fecha
+     * e o chamado fica resolvido com os relatórios como solução. Fora do prazo, o relatório precisa
+     * justificar o atraso (texto mais longo).
+     *
+     * @return bool true se esta conclusão finalizou a OS
+     */
+    public function completePart(User $actor, int $workOrderId, string $notes): bool
     {
-        $notes = trim($notes);
-
-        $result = $this->db->transaction(function () use ($actor, $workOrderId, $notes): array {
-            $this->workOrders->lock($workOrderId) ?? throw new NotFoundException('Ordem de serviço não encontrada.');
-            $workOrder = $this->get($actor, $workOrderId);
+        return $this->inLockedWorkOrder($workOrderId, function (Ticket $ticket, WorkOrder $workOrder) use ($actor, $notes): bool {
             if (!$this->policy->completeWorkOrderPart($actor, $workOrder)) {
-                throw new DomainException('Você não tem uma parte pendente nesta OS.');
+                throw new BusinessRuleException('Você não tem uma parte pendente nesta OS.');
             }
-
             $overdue = $workOrder->isOverdue($this->clock->now());
-            $v = new Validator(['notes' => $notes]);
-            $v->required('notes', 'O relatório do atendimento')
-                ->minLength('notes', $overdue ? 20 : 10, $overdue ? 'A justificativa do atraso' : 'O relatório do atendimento')
-                ->maxLength('notes', 5000, 'O relatório do atendimento');
-            $v->assertValid();
+            $notes = $overdue
+                ? Validator::text($notes, 'a justificativa do atraso', Limits::OVERDUE_JUSTIFICATION_MIN, Limits::TEXT_MAX, 'notes')
+                : Validator::text($notes, 'o relatório do atendimento', Limits::WORK_REPORT_MIN, Limits::TEXT_MAX, 'notes');
 
-            $now = $this->clock->sql();
-            $this->workOrders->completeMember($workOrderId, $actor->id, $notes, $now);
+            $this->workOrders->completeMember($workOrder->id, $actor->id, $notes);
             $this->events->record(
-                $workOrder->ticketId,
-                $actor->id,
-                'TECHNICIAN_COMPLETED',
+                $ticket->id,
+                TicketEventType::TechnicianCompleted,
                 ($overdue ? 'Parte concluída fora do prazo: ' : 'Parte concluída: ') . $notes,
-                null,
-                null,
-                $workOrderId,
+                actorId: $actor->id,
+                workOrderId: $workOrder->id,
             );
 
-            $progress = $this->workOrders->memberProgress($workOrderId);
+            $progress = $this->workOrders->memberProgress($workOrder->id);
             if ($progress['completed'] < $progress['total']) {
-                return ['finished' => false, 'workOrder' => $workOrder];
+                $this->notifier->notify(
+                    $this->workOrders->currentMemberIds($workOrder->id),
+                    $ticket->id,
+                    NotificationType::WorkOrderProgress,
+                    "{$actor->name} concluiu a parte dele na {$workOrder->code()} ({$progress['completed']} de {$progress['total']}).",
+                    $actor->id,
+                );
+
+                return false;
             }
 
-            $this->finish($workOrder, $actor);
+            $this->finish($actor, $ticket, $workOrder);
 
-            return ['finished' => true, 'workOrder' => $workOrder];
+            return true;
         });
-
-        /** @var WorkOrder $workOrder */
-        $workOrder = $result['workOrder'];
-        if ($result['finished'] === true) {
-            $ticket = $this->tickets->find($workOrder->ticketId);
-            if ($ticket !== null) {
-                $this->notifier->notifyCompany($ticket->companyId, $ticket->id, 'ticket_resolved', "O atendimento do chamado {$ticket->code()} foi concluído. Confira e confirme o encerramento.");
-                $this->notifier->notify([$ticket->assignedTo], $ticket->id, 'work_order_completed', "{$workOrder->code()} concluída.");
-            }
-        } else {
-            $this->notifier->notify(
-                array_map(static fn ($m): int => $m->technicianId, $workOrder->team),
-                $workOrder->ticketId,
-                'work_order_progress',
-                "{$actor->name} concluiu a parte dele na {$workOrder->code()}.",
-                $actor->id,
-            );
-        }
     }
 
     public function cancel(User $actor, int $workOrderId, string $reason): void
     {
-        $reason = $this->requireReason($reason, 'O motivo do cancelamento');
+        $reason = Validator::text($reason, 'o motivo do cancelamento', Limits::REASON_MIN);
 
-        $workOrder = $this->db->transaction(function () use ($actor, $workOrderId, $reason): WorkOrder {
-            $this->workOrders->lock($workOrderId) ?? throw new NotFoundException('Ordem de serviço não encontrada.');
-            $workOrder = $this->get($actor, $workOrderId);
+        $this->inLockedWorkOrder($workOrderId, function (Ticket $ticket, WorkOrder $workOrder) use ($actor, $reason): void {
             if (!$this->policy->cancelWorkOrder($actor, $workOrder)) {
-                throw new DomainException('Esta OS não pode mais ser cancelada.');
+                throw new BusinessRuleException('Esta OS não pode mais ser cancelada.');
             }
-            $this->tickets->lockStatus($workOrder->ticketId);
-            $this->workOrders->changeStatus($workOrderId, WorkOrderStatus::Cancelled, [
+            $team = $this->workOrders->currentMemberIds($workOrder->id);
+            $this->workOrders->transition($workOrder->id, $workOrder->status, WorkOrderStatus::Cancelled, [
                 'cancelled_at' => $this->clock->sql(),
                 'cancel_reason' => $reason,
             ]);
-            // O chamado volta para a triagem: o atendente decide se cria outra OS ou resolve de outra forma.
-            $this->tickets->changeStatus($workOrder->ticketId, TicketStatus::Assumed);
-            $this->events->record($workOrder->ticketId, $actor->id, 'WO_CANCELLED', "{$workOrder->code()} cancelada: {$reason}", null, TicketStatus::Assumed->value, $workOrderId);
-
-            return $workOrder;
+            // O chamado volta para a triagem: o atendente decide se cria outra OS ou resolve de outro jeito.
+            $this->tickets->transition($ticket->id, $ticket->status, TicketStatus::Assumed);
+            $this->events->record(
+                $ticket->id,
+                TicketEventType::WorkOrderCancelled,
+                "{$workOrder->code()} cancelada: {$reason}",
+                actorId: $actor->id,
+                from: $ticket->status,
+                to: TicketStatus::Assumed,
+                workOrderId: $workOrder->id,
+            );
+            $this->notifier->notify($team, $ticket->id, NotificationType::WorkOrderCancelled, "A {$workOrder->code()} foi cancelada. Motivo: {$reason}", $actor->id);
         });
-
-        $this->notifier->notify(
-            array_map(static fn ($m): int => $m->technicianId, $workOrder->team),
-            $workOrder->ticketId,
-            'work_order_cancelled',
-            "A {$workOrder->code()} foi cancelada. Motivo: {$reason}",
-            $actor->id,
-        );
     }
 
     /**
-     * Saída de um técnico (removido ou por conta própria) com as regras de continuidade:
+     * Abre a transação com a ordem de travas do sistema (chamado → OS), relê os dois já travados,
+     * confere se o usuário pode ver a OS e entrega ao caso de uso.
+     *
+     * @template T
+     * @param callable(Ticket, WorkOrder): T $action
+     * @return T
+     */
+    private function inLockedWorkOrder(int $workOrderId, callable $action): mixed
+    {
+        // ticket_id nunca muda, então pode ser lido antes de travar.
+        $ticketId = $this->workOrders->ticketIdOf($workOrderId) ?? throw new NotFoundException('Ordem de serviço não encontrada.');
+
+        return $this->db->transaction(function () use ($ticketId, $workOrderId, $action): mixed {
+            $this->tickets->lock($ticketId);
+            $this->workOrders->lock($workOrderId);
+            $ticket = $this->tickets->find($ticketId) ?? throw new NotFoundException('Chamado não encontrado.');
+            $workOrder = $this->workOrders->find($workOrderId) ?? throw new NotFoundException('Ordem de serviço não encontrada.');
+
+            return $action($ticket, $workOrder);
+        });
+    }
+
+    /**
+     * Saída de um técnico (removido ou por conta própria), com as regras de continuidade:
+     * - a linha do técnico fica no histórico com o motivo (status "saiu");
      * - se era o principal, o apoio mais antigo é promovido;
      * - se ninguém sobrou, a OS volta a ficar disponível para todos os técnicos;
      * - se todos os que ficaram já concluíram, a OS é finalizada.
      */
-    private function departure(User $actor, int $workOrderId, int $technicianId, string $description): void
-    {
-        $outcome = $this->db->transaction(function () use ($actor, $workOrderId, $technicianId, $description): array {
-            $this->workOrders->lock($workOrderId) ?? throw new NotFoundException('Ordem de serviço não encontrada.');
-            $workOrder = $this->workOrders->find($workOrderId) ?? throw new NotFoundException();
-            if ($workOrder->status !== WorkOrderStatus::InProgress) {
-                throw new DomainException('A equipe só pode ser alterada com a OS em andamento.');
-            }
-            $member = $workOrder->member($technicianId) ?? throw new DomainException('Este técnico não está na OS.');
-            if ($member->completed) {
-                throw new DomainException('Este técnico já concluiu a parte dele e não pode sair.');
-            }
-
-            $this->workOrders->removeMember($workOrderId, $technicianId);
-            $this->events->record($workOrder->ticketId, $actor->id, 'TECHNICIAN_LEFT', "{$member->name} {$description}", null, null, $workOrderId);
-
-            $remaining = count($workOrder->team) - 1;
-            if ($remaining === 0) {
-                $this->tickets->lockStatus($workOrder->ticketId);
-                $this->workOrders->changeStatus($workOrderId, WorkOrderStatus::Available, ['accepted_at' => null]);
-                $this->workOrders->resetEscalation($workOrderId);
-                $this->tickets->changeStatus($workOrder->ticketId, TicketStatus::AwaitingTechnician);
-                $this->events->record($workOrder->ticketId, null, 'WO_REOPENED', "{$workOrder->code()} voltou a ficar disponível", TicketStatus::InProgress->value, TicketStatus::AwaitingTechnician->value, $workOrderId);
-
-                return ['type' => 'available', 'workOrder' => $workOrder, 'promoted' => null];
-            }
-
-            $promoted = null;
-            if ($member->role === TechnicianRole::Primary) {
-                $promoted = $this->workOrders->promoteOldestSupport($workOrderId);
-                if ($promoted !== null) {
-                    $name = $this->users->find($promoted)->name ?? 'Técnico';
-                    $this->events->record($workOrder->ticketId, null, 'TECHNICIAN_PROMOTED', "{$name} passou a ser o técnico principal", null, null, $workOrderId);
-                }
-            }
-
-            $progress = $this->workOrders->memberProgress($workOrderId);
-            if ($progress['total'] > 0 && $progress['completed'] === $progress['total']) {
-                $this->finish($workOrder, $actor);
-
-                return ['type' => 'finished', 'workOrder' => $workOrder, 'promoted' => $promoted];
-            }
-
-            return ['type' => 'continues', 'workOrder' => $workOrder, 'promoted' => $promoted];
-        });
-
-        /** @var WorkOrder $workOrder */
-        $workOrder = $outcome['workOrder'];
-        if ($outcome['type'] === 'available') {
-            $this->notifier->notifyTechnicians($workOrder->ticketId, 'work_order_available', "{$workOrder->code()} voltou a ficar disponível: {$workOrder->ticketTitle}.", $technicianId);
+    private function departure(
+        User $actor,
+        Ticket $ticket,
+        WorkOrder $workOrder,
+        int $technicianId,
+        string $reason,
+        TicketEventType $eventType,
+        string $verb,
+    ): DepartureOutcome {
+        if ($workOrder->status !== WorkOrderStatus::InProgress) {
+            throw new BusinessRuleException('A equipe só pode ser alterada com a OS em andamento.');
         }
-        if (is_int($outcome['promoted'])) {
-            $this->notifier->notify([$outcome['promoted']], $workOrder->ticketId, 'technician_promoted', "Você agora é o técnico principal da {$workOrder->code()}.");
+        $member = $workOrder->member($technicianId) ?? throw new BusinessRuleException('Este técnico não está na OS.');
+        if ($member->isCompleted()) {
+            throw new BusinessRuleException('Este técnico já concluiu a parte dele e não pode sair.');
         }
+
+        $this->workOrders->markLeft($workOrder->id, $technicianId, $reason);
+        $this->events->record($ticket->id, $eventType, "{$member->name} {$verb}: {$reason}", actorId: $actor->id, workOrderId: $workOrder->id);
+
+        $remaining = array_values(array_filter(
+            $workOrder->currentTeam(),
+            static fn (WorkOrderMember $m): bool => $m->technicianId !== $technicianId,
+        ));
+
+        if ($remaining === []) {
+            $this->workOrders->transition($workOrder->id, WorkOrderStatus::InProgress, WorkOrderStatus::Available, ['accepted_at' => null]);
+            $this->workOrders->resetEscalation($workOrder->id);
+            $this->tickets->transition($ticket->id, $ticket->status, TicketStatus::AwaitingTechnician);
+            $this->events->record(
+                $ticket->id,
+                TicketEventType::WorkOrderReleased,
+                "{$workOrder->code()} voltou a ficar disponível para os técnicos",
+                from: $ticket->status,
+                to: TicketStatus::AwaitingTechnician,
+                workOrderId: $workOrder->id,
+            );
+            $this->notifier->notifyTechnicians(
+                $ticket->id,
+                NotificationType::WorkOrderAvailable,
+                "{$workOrder->code()} voltou a ficar disponível: {$workOrder->ticketTitle}.",
+                $technicianId,
+            );
+
+            return DepartureOutcome::ReturnedToQueue;
+        }
+
+        if ($member->isPrimary()) {
+            $promoted = $this->workOrders->promoteOldestSupport($workOrder->id);
+            if ($promoted !== null) {
+                $name = $this->users->find($promoted)?->name ?? 'Técnico';
+                $this->events->record($ticket->id, TicketEventType::TechnicianPromoted, "{$name} passou a ser o técnico principal", workOrderId: $workOrder->id);
+                $this->notifier->notify([$promoted], $ticket->id, NotificationType::TechnicianPromoted, "Você agora é o técnico principal da {$workOrder->code()}.");
+            }
+        }
+
+        $stillWorking = array_filter($remaining, static fn (WorkOrderMember $m): bool => !$m->isCompleted());
+        if ($stillWorking === []) {
+            $this->finish($actor, $ticket, $workOrder);
+
+            return DepartureOutcome::Finished;
+        }
+
+        return DepartureOutcome::Continues;
     }
 
     /** Todos os técnicos concluíram: fecha a OS e marca o chamado como resolvido. */
-    private function finish(WorkOrder $workOrder, User $actor): void
+    private function finish(User $actor, Ticket $ticket, WorkOrder $workOrder): void
     {
         $now = $this->clock->sql();
-        $this->tickets->lockStatus($workOrder->ticketId);
-        $summary = $this->db->fetchValue(
-            "SELECT string_agg(u.name || ': ' || m.notes, E'\n' ORDER BY m.completed_at)
-             FROM work_order_technicians m JOIN users u ON u.id = m.technician_id
-             WHERE m.work_order_id = ? AND m.notes IS NOT NULL",
-            [$workOrder->id],
-        );
-        $this->workOrders->changeStatus($workOrder->id, WorkOrderStatus::Completed, ['completed_at' => $now]);
-        $this->tickets->changeStatus($workOrder->ticketId, TicketStatus::Resolved, [
+        $this->workOrders->transition($workOrder->id, WorkOrderStatus::InProgress, WorkOrderStatus::Completed, ['completed_at' => $now]);
+        $this->tickets->transition($ticket->id, $ticket->status, TicketStatus::Resolved, [
             'resolved_at' => $now,
-            'resolution' => is_string($summary) ? $summary : null,
+            'resolution' => $this->workOrders->completionSummary($workOrder->id),
         ]);
         $this->events->record(
-            $workOrder->ticketId,
-            $actor->id,
-            'WO_COMPLETED',
+            $ticket->id,
+            TicketEventType::WorkOrderCompleted,
             "{$workOrder->code()} concluída por toda a equipe",
-            TicketStatus::InProgress->value,
-            TicketStatus::Resolved->value,
-            $workOrder->id,
+            actorId: $actor->id,
+            from: $ticket->status,
+            to: TicketStatus::Resolved,
+            workOrderId: $workOrder->id,
         );
-    }
 
-    private function requireReason(string $reason, string $label): string
-    {
-        $reason = trim($reason);
-        $v = new Validator(['reason' => $reason]);
-        $v->required('reason', $label)->minLength('reason', 5, $label)->maxLength('reason', 1000, $label);
-        $v->assertValid();
-
-        return $reason;
+        $this->notifier->notifyCompany(
+            $ticket->companyId,
+            $ticket->id,
+            NotificationType::TicketResolved,
+            "O atendimento do chamado {$ticket->code()} foi concluído. Confira e confirme o encerramento.",
+        );
+        $this->notifier->notify([$ticket->assignedTo], $ticket->id, NotificationType::WorkOrderCompleted, "{$workOrder->code()} concluída.");
     }
 }

@@ -5,17 +5,19 @@ declare(strict_types=1);
 namespace App\Service;
 
 use App\Database\Database;
-use App\Domain\AuthorizationException;
 use App\Domain\Category;
-use App\Domain\DomainException;
-use App\Domain\NotFoundException;
+use App\Domain\Limits;
+use App\Domain\NotificationType;
 use App\Domain\Priority;
 use App\Domain\Role;
 use App\Domain\Ticket;
+use App\Domain\TicketEventType;
 use App\Domain\TicketStatus;
 use App\Domain\User;
 use App\Domain\WorkOrderStatus;
-use App\Http\UploadedFile;
+use App\Exception\AuthorizationException;
+use App\Exception\BusinessRuleException;
+use App\Exception\NotFoundException;
 use App\Repository\CommentRepository;
 use App\Repository\CompanyRepository;
 use App\Repository\TicketEventRepository;
@@ -23,13 +25,20 @@ use App\Repository\TicketRepository;
 use App\Repository\WorkOrderRepository;
 use App\Security\Policy;
 use App\Support\Clock;
+use App\Support\Config;
+use App\Support\UploadedFile;
 use App\Support\Validator;
+use DateTimeImmutable;
 
 /**
- * Casos de uso do chamado. Cada método confere permissão, valida o estado atual
- * (com a linha travada na transação) e registra o evento na linha do tempo.
+ * Casos de uso do chamado. Todos seguem o mesmo roteiro, dentro de uma transação:
+ *   1. trava o chamado (e só depois a OS, se houver: ordem fixa evita deadlock);
+ *   2. relê o chamado travado e confere a permissão na Policy;
+ *   3. muda a situação por TicketRepository::transition() (máquina de estados);
+ *   4. registra o evento na linha do tempo e cria as notificações.
+ * Se qualquer passo falhar, nada fica gravado pela metade.
  */
-class TicketService
+final class TicketService
 {
     public function __construct(
         private readonly Database $db,
@@ -42,14 +51,17 @@ class TicketService
         private readonly NotificationService $notifier,
         private readonly Policy $policy,
         private readonly Clock $clock,
+        private readonly Config $config,
     ) {
     }
 
+    /**
+     * Chamado visível para o usuário. Para quem não pode vê-lo, ele simplesmente "não existe" (404).
+     */
     public function get(User $viewer, int $id): Ticket
     {
         $ticket = $this->tickets->find($id);
         if ($ticket === null || !$this->policy->viewTicket($viewer, $ticket)) {
-            // Para quem não pode ver, o chamado simplesmente "não existe".
             throw new NotFoundException('Chamado não encontrado.');
         }
 
@@ -67,46 +79,49 @@ class TicketService
         }
 
         $v = $this->contentValidator($input);
-        $v->required('priority', 'A prioridade')->in('priority', Priority::class);
+        $v->field('priority', 'a prioridade')->required()->oneOf(Priority::class);
         if ($actor->role->isStaff()) {
-            $v->required('company_id', 'A empresa');
+            $v->field('company_id', 'a empresa')->required();
         }
         $v->assertValid();
+
+        $since = $this->clock->sql($this->clock->now()->modify('-1 hour'));
+        if ($this->tickets->countOpenedBySince($actor->id, $since) >= $this->config->ticketsPerHour) {
+            throw new BusinessRuleException('Você abriu muitos chamados na última hora. Aguarde um pouco ou complemente um chamado já aberto.');
+        }
 
         $companyId = $actor->role === Role::Client ? (int) $actor->companyId : (int) $v->get('company_id');
         $company = $this->companies->find($companyId);
         if ($company === null || !$company->isActive) {
-            throw new DomainException('Empresa inválida ou desativada.');
+            throw new BusinessRuleException('Empresa inválida ou desativada.');
         }
 
+        // Arquivos são conferidos antes de abrir a transação: um anexo inválido não cria chamado nenhum.
         $validatedFiles = $this->attachments->validate($files);
 
-        $ticketId = $this->db->transaction(function () use ($actor, $v, $companyId, $validatedFiles): int {
+        return $this->db->transaction(function () use ($actor, $v, $company, $validatedFiles): int {
             $id = $this->tickets->create([
-                'company_id' => $companyId,
+                'company_id' => $company->id,
                 'opened_by' => $actor->id,
                 'title' => $v->get('title'),
                 'description' => $v->get('description'),
-                'category' => $v->get('category'),
-                'priority' => $v->get('priority'),
+                'category' => Category::from($v->get('category')),
+                'priority' => Priority::from($v->get('priority')),
                 'address' => $v->nullable('address'),
             ]);
-            $this->events->record($id, $actor->id, 'CREATED', 'Chamado aberto', null, TicketStatus::Open->value);
+            $this->events->record($id, TicketEventType::Created, 'Chamado aberto', actorId: $actor->id, to: TicketStatus::Open);
             $ticket = $this->tickets->find($id) ?? throw new NotFoundException();
             $this->attachments->store($ticket, $actor, $validatedFiles);
 
+            $this->notifier->notifyStaff(
+                $id,
+                NotificationType::TicketCreated,
+                "Novo chamado {$ticket->code()} de {$company->name}: {$ticket->title}",
+                $actor->id,
+            );
+
             return $id;
         });
-
-        $ticket = $this->tickets->find($ticketId) ?? throw new NotFoundException();
-        $this->notifier->notifyStaff(
-            $ticketId,
-            'ticket_created',
-            "Novo chamado {$ticket->code()} de {$ticket->companyName}: {$ticket->title}",
-            $actor->id,
-        );
-
-        return $ticketId;
     }
 
     /**
@@ -114,223 +129,279 @@ class TicketService
      */
     public function update(User $actor, int $ticketId, array $input): void
     {
-        $ticket = $this->get($actor, $ticketId);
-        if (!$this->policy->editTicket($actor, $ticket)) {
-            throw new AuthorizationException('Este chamado não pode mais ser editado.');
-        }
         $v = $this->contentValidator($input);
-        if ($this->policy->changePriority($actor, $ticket)) {
-            $v->required('priority', 'A prioridade')->in('priority', Priority::class);
-        }
+        $v->field('priority', 'a prioridade')->oneOf(Priority::class);
         $v->assertValid();
 
-        $this->db->transaction(function () use ($actor, $ticket, $v): void {
+        $this->db->transaction(function () use ($actor, $ticketId, $v): void {
+            $ticket = $this->lockAndGet($actor, $ticketId);
+            if (!$this->policy->editTicket($actor, $ticket)) {
+                throw new BusinessRuleException('Este chamado não pode mais ser editado.');
+            }
+
             $this->tickets->updateContent($ticket->id, [
                 'title' => $v->get('title'),
                 'description' => $v->get('description'),
-                'category' => $v->get('category'),
+                'category' => Category::from($v->get('category')),
                 'address' => $v->nullable('address'),
             ]);
-            $this->events->record($ticket->id, $actor->id, 'EDITED', 'Dados do chamado atualizados');
+            $this->events->record($ticket->id, TicketEventType::Edited, 'Dados do chamado atualizados', actorId: $actor->id);
 
             $newPriority = Priority::tryFrom($v->get('priority'));
             if ($newPriority !== null && $newPriority !== $ticket->priority && $this->policy->changePriority($actor, $ticket)) {
-                $this->tickets->updatePriority($ticket->id, $newPriority->value);
-                $this->events->record(
+                $this->changePriority($actor, $ticket, $newPriority);
+            }
+
+            // Chamado alterado depois da OS criada: a equipe técnica precisa saber antes de sair para o atendimento.
+            if ($ticket->activeWorkOrderId !== null) {
+                $this->notifier->notify(
+                    $this->workOrders->currentMemberIds($ticket->activeWorkOrderId),
                     $ticket->id,
+                    NotificationType::TicketUpdated,
+                    "O chamado {$ticket->code()} foi atualizado. Confira a descrição antes do atendimento.",
                     $actor->id,
-                    'PRIORITY_CHANGED',
-                    "Prioridade alterada de {$ticket->priority->label()} para {$newPriority->label()}",
                 );
             }
         });
-
-        // Regra de negócio: chamado alterado depois da OS criada avisa a equipe técnica.
-        if ($ticket->activeWorkOrderId !== null) {
-            $this->notifier->notify(
-                $this->workOrders->memberIds($ticket->activeWorkOrderId),
-                $ticket->id,
-                'ticket_updated',
-                "O chamado {$ticket->code()} foi atualizado. Confira a descrição antes do atendimento.",
-                $actor->id,
-            );
-        }
     }
 
     public function assume(User $actor, int $ticketId): void
     {
-        $ticket = $this->db->transaction(function () use ($actor, $ticketId): Ticket {
-            $status = $this->tickets->lockStatus($ticketId) ?? throw new NotFoundException('Chamado não encontrado.');
-            $ticket = $this->get($actor, $ticketId);
+        $this->db->transaction(function () use ($actor, $ticketId): void {
+            $ticket = $this->lockAndGet($actor, $ticketId);
             if (!$this->policy->assumeTicket($actor, $ticket)) {
-                throw new DomainException('Este chamado já foi assumido por outra pessoa.');
+                throw new BusinessRuleException('Este chamado já foi assumido por outra pessoa.');
             }
-            $this->tickets->changeStatus($ticketId, TicketStatus::Assumed, [
+            $this->tickets->transition($ticket->id, $ticket->status, TicketStatus::Assumed, [
                 'assigned_to' => $actor->id,
-                'assumed_at' => $this->clock->sql(),
+                // O tempo de primeira resposta conta a partir da primeira vez que alguém assumiu.
+                'assumed_at' => $this->clock->sql($ticket->assumedAt ?? $this->clock->now()),
             ]);
-            $this->events->record($ticketId, $actor->id, 'ASSUMED', "Chamado assumido por {$actor->name}", $status->value, TicketStatus::Assumed->value);
-
-            return $ticket;
+            $this->events->record(
+                $ticket->id,
+                TicketEventType::Assumed,
+                "Chamado assumido por {$actor->name}",
+                actorId: $actor->id,
+                from: $ticket->status,
+                to: TicketStatus::Assumed,
+            );
+            $this->notifier->notifyCompany(
+                $ticket->companyId,
+                $ticket->id,
+                NotificationType::TicketAssumed,
+                "{$actor->firstName()} está cuidando do seu chamado {$ticket->code()}.",
+            );
         });
-
-        $this->notifier->notifyCompany(
-            $ticket->companyId,
-            $ticket->id,
-            'ticket_assumed',
-            "{$actor->firstName()} está cuidando do seu chamado {$ticket->code()}.",
-        );
     }
 
     public function resolveRemotely(User $actor, int $ticketId, string $resolution): void
     {
-        $resolution = trim($resolution);
-        $v = new Validator(['resolution' => $resolution]);
-        $v->required('resolution', 'A solução')->minLength('resolution', 10, 'A solução')->maxLength('resolution', 5000, 'A solução');
-        $v->assertValid();
+        $resolution = Validator::text($resolution, 'a solução', Limits::RESOLUTION_MIN, Limits::TEXT_MAX, 'resolution');
 
-        $ticket = $this->db->transaction(function () use ($actor, $ticketId, $resolution): Ticket {
-            $this->tickets->lockStatus($ticketId) ?? throw new NotFoundException('Chamado não encontrado.');
-            $ticket = $this->get($actor, $ticketId);
+        $this->db->transaction(function () use ($actor, $ticketId, $resolution): void {
+            $ticket = $this->lockAndGet($actor, $ticketId);
             if (!$this->policy->resolveRemotely($actor, $ticket)) {
-                throw new DomainException('Só é possível resolver sem OS um chamado em triagem.');
+                throw new BusinessRuleException('Só é possível resolver sem OS um chamado em triagem.');
             }
-            $this->tickets->changeStatus($ticketId, TicketStatus::Resolved, [
+            $this->tickets->transition($ticket->id, $ticket->status, TicketStatus::Resolved, [
                 'resolution' => $resolution,
                 'resolved_at' => $this->clock->sql(),
             ]);
-            $this->events->record($ticketId, $actor->id, 'RESOLVED', 'Resolvido remotamente: ' . $resolution, $ticket->status->value, TicketStatus::Resolved->value);
-
-            return $ticket;
+            $this->events->record(
+                $ticket->id,
+                TicketEventType::Resolved,
+                'Resolvido remotamente: ' . $resolution,
+                actorId: $actor->id,
+                from: $ticket->status,
+                to: TicketStatus::Resolved,
+            );
+            $this->notifier->notifyCompany(
+                $ticket->companyId,
+                $ticket->id,
+                NotificationType::TicketResolved,
+                "Seu chamado {$ticket->code()} foi resolvido. Confira e confirme o encerramento.",
+            );
         });
-
-        $this->notifier->notifyCompany(
-            $ticket->companyId,
-            $ticket->id,
-            'ticket_resolved',
-            "Seu chamado {$ticket->code()} foi resolvido. Confira e confirme o encerramento.",
-        );
     }
 
     public function cancel(User $actor, int $ticketId, string $reason): void
     {
-        $reason = trim($reason);
-        $v = new Validator(['reason' => $reason]);
-        $v->required('reason', 'O motivo')->minLength('reason', 5, 'O motivo')->maxLength('reason', 1000, 'O motivo');
-        $v->assertValid();
+        $reason = Validator::text($reason, 'o motivo', Limits::REASON_MIN);
 
-        [$ticket, $memberIds] = $this->db->transaction(function () use ($actor, $ticketId, $reason): array {
-            $this->tickets->lockStatus($ticketId) ?? throw new NotFoundException('Chamado não encontrado.');
-            $ticket = $this->get($actor, $ticketId);
+        $this->db->transaction(function () use ($actor, $ticketId, $reason): void {
+            $ticket = $this->lockAndGet($actor, $ticketId);
             if (!$this->policy->cancelTicket($actor, $ticket)) {
-                throw new DomainException('Este chamado não pode mais ser cancelado.');
+                throw new BusinessRuleException('Este chamado não pode mais ser cancelado.');
             }
 
-            $memberIds = [];
-            $workOrderId = $this->workOrders->activeIdForTicket($ticketId);
-            if ($workOrderId !== null) {
-                $this->workOrders->lock($workOrderId);
-                $memberIds = $this->workOrders->memberIds($workOrderId);
-                $this->workOrders->changeStatus($workOrderId, WorkOrderStatus::Cancelled, [
+            $team = [];
+            if ($ticket->activeWorkOrderId !== null) {
+                $workOrderId = $ticket->activeWorkOrderId;
+                $status = $this->workOrders->lock($workOrderId) ?? throw new NotFoundException();
+                $team = $this->workOrders->currentMemberIds($workOrderId);
+                $this->workOrders->transition($workOrderId, $status, WorkOrderStatus::Cancelled, [
                     'cancelled_at' => $this->clock->sql(),
                     'cancel_reason' => 'Chamado cancelado: ' . $reason,
                 ]);
-                $this->events->record($ticketId, $actor->id, 'WO_CANCELLED', 'OS cancelada junto com o chamado', null, null, $workOrderId);
+                $this->events->record(
+                    $ticket->id,
+                    TicketEventType::WorkOrderCancelled,
+                    'OS cancelada junto com o chamado',
+                    actorId: $actor->id,
+                    workOrderId: $workOrderId,
+                );
             }
 
-            $this->tickets->changeStatus($ticketId, TicketStatus::Cancelled, [
+            $this->tickets->transition($ticket->id, $ticket->status, TicketStatus::Cancelled, [
                 'cancel_reason' => $reason,
                 'cancelled_at' => $this->clock->sql(),
             ]);
-            $this->events->record($ticketId, $actor->id, 'CANCELLED', 'Chamado cancelado: ' . $reason, $ticket->status->value, TicketStatus::Cancelled->value);
+            $this->events->record(
+                $ticket->id,
+                TicketEventType::Cancelled,
+                'Chamado cancelado: ' . $reason,
+                actorId: $actor->id,
+                from: $ticket->status,
+                to: TicketStatus::Cancelled,
+            );
 
-            return [$ticket, $memberIds];
-        });
-
-        $message = "O chamado {$ticket->code()} foi cancelado. Motivo: {$reason}";
-        // Técnicos que já estavam na OS são avisados imediatamente (podem estar a caminho do cliente).
-        $this->notifier->notify($memberIds, $ticket->id, 'ticket_cancelled', $message, $actor->id);
-        if ($actor->role === Role::Client) {
-            $this->notifier->notify([$ticket->assignedTo], $ticket->id, 'ticket_cancelled', $message, $actor->id);
-            if ($ticket->assignedTo === null) {
-                $this->notifier->notifyStaff($ticket->id, 'ticket_cancelled', $message);
+            $message = "O chamado {$ticket->code()} foi cancelado. Motivo: {$reason}";
+            // Técnicos da OS são avisados na hora: podem estar a caminho do cliente.
+            $this->notifier->notify($team, $ticket->id, NotificationType::TicketCancelled, $message, $actor->id);
+            if ($actor->role === Role::Client) {
+                $this->notifier->notifyOwnerOrStaff($ticket->assignedTo, $ticket->id, NotificationType::TicketCancelled, $message);
+            } else {
+                $this->notifier->notifyCompany($ticket->companyId, $ticket->id, NotificationType::TicketCancelled, $message);
             }
-        } else {
-            $this->notifier->notifyCompany($ticket->companyId, $ticket->id, 'ticket_cancelled', $message);
-        }
+        });
     }
 
     public function close(User $actor, int $ticketId): void
     {
-        $ticket = $this->db->transaction(function () use ($actor, $ticketId): Ticket {
-            $this->tickets->lockStatus($ticketId) ?? throw new NotFoundException('Chamado não encontrado.');
-            $ticket = $this->get($actor, $ticketId);
+        $this->db->transaction(function () use ($actor, $ticketId): void {
+            $ticket = $this->lockAndGet($actor, $ticketId);
             if (!$this->policy->closeTicket($actor, $ticket)) {
-                throw new DomainException('Só chamados resolvidos podem ser encerrados.');
+                throw new BusinessRuleException('Só chamados resolvidos podem ser encerrados.');
             }
-            $this->tickets->changeStatus($ticketId, TicketStatus::Closed, ['closed_at' => $this->clock->sql()]);
-            $description = $actor->role === Role::Client ? 'Solução confirmada pelo cliente' : 'Chamado encerrado pela equipe';
-            $this->events->record($ticketId, $actor->id, 'CLOSED', $description, TicketStatus::Resolved->value, TicketStatus::Closed->value);
+            $this->tickets->transition($ticket->id, $ticket->status, TicketStatus::Closed, ['closed_at' => $this->clock->sql()]);
+            $byClient = $actor->role === Role::Client;
+            $this->events->record(
+                $ticket->id,
+                TicketEventType::Closed,
+                $byClient ? 'Solução confirmada pelo cliente' : 'Chamado encerrado pela equipe',
+                actorId: $actor->id,
+                from: $ticket->status,
+                to: TicketStatus::Closed,
+            );
 
-            return $ticket;
+            if ($byClient) {
+                $this->notifier->notifyOwnerOrStaff(
+                    $ticket->assignedTo,
+                    $ticket->id,
+                    NotificationType::TicketClosed,
+                    "O cliente confirmou a solução do chamado {$ticket->code()}.",
+                );
+            } else {
+                $this->notifier->notifyCompany($ticket->companyId, $ticket->id, NotificationType::TicketClosed, "O chamado {$ticket->code()} foi encerrado.");
+            }
         });
-
-        if ($actor->role === Role::Client) {
-            $this->notifier->notify([$ticket->assignedTo], $ticket->id, 'ticket_closed', "O cliente confirmou a solução do chamado {$ticket->code()}.");
-        } else {
-            $this->notifier->notifyCompany($ticket->companyId, $ticket->id, 'ticket_closed', "O chamado {$ticket->code()} foi encerrado.");
-        }
     }
 
     public function reopen(User $actor, int $ticketId, string $reason): void
     {
-        $reason = trim($reason);
-        $v = new Validator(['reason' => $reason]);
-        $v->required('reason', 'O motivo')->minLength('reason', 10, 'O motivo')->maxLength('reason', 2000, 'O motivo');
-        $v->assertValid();
+        $reason = Validator::text($reason, 'o motivo', Limits::REOPEN_REASON_MIN);
 
-        $ticket = $this->db->transaction(function () use ($actor, $ticketId, $reason): Ticket {
-            $this->tickets->lockStatus($ticketId) ?? throw new NotFoundException('Chamado não encontrado.');
-            $ticket = $this->get($actor, $ticketId);
+        $this->db->transaction(function () use ($actor, $ticketId, $reason): void {
+            $ticket = $this->lockAndGet($actor, $ticketId);
             if (!$this->policy->reopenTicket($actor, $ticket)) {
-                throw new DomainException('Este chamado não pode ser reaberto.');
+                throw new BusinessRuleException(
+                    $ticket->status === TicketStatus::Closed
+                        ? 'Chamados encerrados há mais de ' . Limits::REOPEN_WINDOW_DAYS . ' dias não podem ser reabertos. Abra um novo chamado.'
+                        : 'Este chamado não pode ser reaberto.',
+                );
             }
-            $this->tickets->changeStatus($ticketId, TicketStatus::Reopened, ['resolved_at' => null, 'closed_at' => null]);
-            $this->tickets->incrementReopenCount($ticketId);
-            $this->comments->create($ticketId, $actor->id, 'Chamado reaberto: ' . $reason, false);
-            $this->events->record($ticketId, $actor->id, 'REOPENED', 'Chamado reaberto pelo cliente: ' . $reason, $ticket->status->value, TicketStatus::Reopened->value);
-
-            return $ticket;
+            $this->tickets->transition($ticket->id, $ticket->status, TicketStatus::Reopened, [
+                'resolution' => null,
+                'resolved_at' => null,
+                'closed_at' => null,
+            ]);
+            $this->tickets->incrementReopenCount($ticket->id);
+            $this->comments->create($ticket->id, $actor->id, 'Chamado reaberto: ' . $reason, false);
+            $this->events->record(
+                $ticket->id,
+                TicketEventType::Reopened,
+                'Chamado reaberto pelo cliente: ' . $reason,
+                actorId: $actor->id,
+                from: $ticket->status,
+                to: TicketStatus::Reopened,
+            );
+            $this->notifier->notifyOwnerOrStaff(
+                $ticket->assignedTo,
+                $ticket->id,
+                NotificationType::TicketReopened,
+                "O chamado {$ticket->code()} foi reaberto pelo cliente.",
+            );
         });
-
-        $message = "O chamado {$ticket->code()} foi reaberto pelo cliente.";
-        if ($ticket->assignedTo !== null) {
-            $this->notifier->notify([$ticket->assignedTo], $ticket->id, 'ticket_reopened', $message);
-        } else {
-            $this->notifier->notifyStaff($ticket->id, 'ticket_reopened', $message);
-        }
     }
 
     public function comment(User $actor, int $ticketId, string $body, bool $internal): void
     {
-        $body = trim($body);
-        $v = new Validator(['body' => $body]);
-        $v->required('body', 'O comentário')->maxLength('body', 5000, 'O comentário');
-        $v->assertValid();
+        $body = Validator::text($body, 'o comentário', 1, Limits::COMMENT_MAX, 'body');
 
-        $ticket = $this->get($actor, $ticketId);
-        if (!$this->policy->comment($actor, $ticket)) {
-            throw new AuthorizationException('Não é possível comentar neste chamado.');
-        }
-        $internal = $internal && $this->policy->writeInternalNote($actor);
-        $this->comments->create($ticket->id, $actor->id, $body, $internal);
+        $this->db->transaction(function () use ($actor, $ticketId, $body, $internal): void {
+            $ticket = $this->get($actor, $ticketId);
+            if (!$this->policy->comment($actor, $ticket)) {
+                throw new BusinessRuleException('Chamados cancelados não recebem novos comentários.');
+            }
+            $internal = $internal && $this->policy->seeInternalDetails($actor);
+            $this->comments->create($ticket->id, $actor->id, $body, $internal);
 
-        $team = $ticket->activeWorkOrderId !== null ? $this->workOrders->memberIds($ticket->activeWorkOrderId) : [];
-        $message = "{$actor->firstName()} comentou no chamado {$ticket->code()}.";
-        $this->notifier->notify([$ticket->assignedTo, ...$team], $ticket->id, 'comment', $message, $actor->id);
-        if (!$internal && $actor->role !== Role::Client) {
-            $this->notifier->notifyCompany($ticket->companyId, $ticket->id, 'comment', $message, $actor->id);
+            $message = "{$actor->firstName()} comentou no chamado {$ticket->code()}.";
+            $team = $ticket->activeWorkOrderId !== null ? $this->workOrders->currentMemberIds($ticket->activeWorkOrderId) : [];
+            $this->notifier->notify($team, $ticket->id, NotificationType::TicketCommented, $message, $actor->id);
+
+            if ($actor->role === Role::Client) {
+                $this->notifier->notifyOwnerOrStaff($ticket->assignedTo, $ticket->id, NotificationType::TicketCommented, $message);
+            } else {
+                $this->notifier->notify([$ticket->assignedTo], $ticket->id, NotificationType::TicketCommented, $message, $actor->id);
+                if (!$internal) {
+                    $this->notifier->notifyCompany($ticket->companyId, $ticket->id, NotificationType::TicketCommented, $message, $actor->id);
+                }
+            }
+        });
+    }
+
+    /**
+     * Prioridade nova: se a OS ainda não foi aceita, ela acompanha a mudança com prazo recalculado
+     * a partir da criação da OS. Com técnico já em campo, o prazo combinado é mantido.
+     */
+    private function changePriority(User $actor, Ticket $ticket, Priority $priority): void
+    {
+        $this->tickets->updatePriority($ticket->id, $priority);
+        $description = "Prioridade alterada de {$ticket->priority->label()} para {$priority->label()}";
+
+        if ($ticket->activeWorkOrderId !== null && $this->workOrders->lock($ticket->activeWorkOrderId) === WorkOrderStatus::Available) {
+            $createdAt = $this->workOrders->createdAt($ticket->activeWorkOrderId) ?? $this->clock->sql();
+            $deadline = $priority->deadlineFrom(new DateTimeImmutable($createdAt));
+            // Um prazo que já teria vencido com a nova prioridade passa a contar de agora.
+            if ($deadline <= $this->clock->now()) {
+                $deadline = $priority->deadlineFrom($this->clock->now());
+            }
+            $this->workOrders->reprioritize($ticket->activeWorkOrderId, $priority, $this->clock->sql($deadline));
+            $description .= ' (prazo da OS recalculado)';
         }
+
+        $this->events->record($ticket->id, TicketEventType::PriorityChanged, $description, actorId: $actor->id);
+    }
+
+    /**
+     * Trava o chamado e devolve a versão travada, já conferindo se o usuário pode vê-lo.
+     */
+    private function lockAndGet(User $actor, int $ticketId): Ticket
+    {
+        $this->tickets->lock($ticketId) ?? throw new NotFoundException('Chamado não encontrado.');
+
+        return $this->get($actor, $ticketId);
     }
 
     /**
@@ -339,10 +410,10 @@ class TicketService
     private function contentValidator(array $input): Validator
     {
         $v = new Validator($input);
-        $v->required('title', 'O título')->minLength('title', 5, 'O título')->maxLength('title', 160, 'O título')
-            ->required('description', 'A descrição')->minLength('description', 15, 'A descrição')->maxLength('description', 5000, 'A descrição')
-            ->required('category', 'A categoria')->in('category', Category::class)
-            ->maxLength('address', 255, 'O endereço');
+        $v->field('title', 'o título')->required()->length(Limits::TITLE_MIN, Limits::TITLE_MAX);
+        $v->field('description', 'a descrição')->required()->length(Limits::DESCRIPTION_MIN, Limits::TEXT_MAX);
+        $v->field('category', 'a categoria')->required()->oneOf(Category::class);
+        $v->field('address', 'o endereço')->length(0, Limits::ADDRESS_MAX);
 
         return $v;
     }
