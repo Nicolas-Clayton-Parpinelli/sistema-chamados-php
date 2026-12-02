@@ -1,0 +1,31 @@
+# Ambiente local completo: `docker compose up --build` e acesse http://localhost:8080
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: chamados
+      POSTGRES_USER: chamados
+      POSTGRES_PASSWORD: chamados
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U chamados -d chamados"]
+      interval: 3s
+      retries: 10
+
+  app:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      APP_ENV: development
+      APP_DEBUG: "true"
+      DEMO_MODE: "true"
+      TRUST_PROXY: "false"
+      DATABASE_URL: postgres://chamados:chamados@db:5432/chamados
+    ports:
+      - "8080:10000"
+
+volumes:
+  db-data:

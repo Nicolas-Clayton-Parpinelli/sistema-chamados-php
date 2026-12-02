@@ -1,0 +1,13 @@
+.git
+.github
+.env
+.phpunit.cache
+vendor
+tests
+docs
+logs
+*.md
+phpunit.xml.dist
+phpstan.neon.dist
+.php-cs-fixer.dist.php
+docker-compose.yml
