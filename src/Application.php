@@ -11,21 +11,19 @@ use App\Http\Kernel;
 use App\Http\Router;
 use App\Http\Routes;
 use App\Repository\AttachmentRepository;
-use App\Repository\CompanyRepository;
 use App\Repository\MetaRepository;
 use App\Repository\TicketEventRepository;
 use App\Repository\TicketRepository;
-use App\Repository\UserRepository;
 use App\Security\Csrf;
 use App\Security\DatabaseSessionHandler;
+use App\Security\DemoGuard;
 use App\Security\Policy;
 use App\Security\Session;
 use App\Service\AttachmentService;
-use App\Service\AuditLogger;
 use App\Service\DemoService;
-use App\Service\UserService;
 use App\Support\Clock;
 use App\Support\Config;
+use App\Support\SystemClock;
 use App\View\View;
 
 /**
@@ -41,7 +39,7 @@ final class Application
 
         $c = new Container();
         $c->instance(Config::class, $config);
-        $c->instance(Clock::class, $clock ?? new Clock());
+        $c->instance(Clock::class, $clock ?? new SystemClock());
         $c->set(Database::class, static fn (): Database => $database ?? Database::fromUrl($config->databaseUrl));
         $c->set(Migrator::class, static fn (Container $c): Migrator => new Migrator(
             $c->get(Database::class),
@@ -61,30 +59,34 @@ final class Application
             $c->get(Policy::class),
             $config->appName,
             $config->demoMode,
+            $c->get(Clock::class),
         ));
         $c->set(AttachmentService::class, static fn (Container $c): AttachmentService => new AttachmentService(
+            $c->get(Database::class),
             $c->get(AttachmentRepository::class),
             $c->get(TicketRepository::class),
             $c->get(TicketEventRepository::class),
             $c->get(Policy::class),
+            $c->get(Clock::class),
             $config->maxUploadBytes,
+            $config->demoMode,
         ));
-        $c->set(UserService::class, static fn (Container $c): UserService => new UserService(
-            $c->get(UserRepository::class),
-            $c->get(CompanyRepository::class),
-            $c->get(Policy::class),
-            $c->get(AuditLogger::class),
-            $config->demoMode ? array_values(DemoSeeder::ACCOUNTS) : [],
+        $c->set(DemoGuard::class, static fn (Container $c): DemoGuard => new DemoGuard(
+            $c->get(Database::class),
+            $config->demoMode,
+            array_values(DemoSeeder::ACCOUNTS),
         ));
         $c->set(DemoService::class, static fn (Container $c): DemoService => new DemoService(
+            $c->get(Database::class),
             $c->get(DemoSeeder::class),
             $c->get(MetaRepository::class),
-            $c->get(Clock::class),
             $config->demoMode,
         ));
         $c->set(DatabaseSessionHandler::class, static fn (Container $c): DatabaseSessionHandler => new DatabaseSessionHandler(
             $c->get(Database::class),
+            $c->get(Clock::class),
             $config->sessionLifetime,
+            $config->sessionAbsoluteLifetime,
         ));
         $c->set(Kernel::class, static fn (Container $c): Kernel => new Kernel($c, $config));
 

@@ -13,7 +13,7 @@ use App\Repository\TicketRepository;
 use App\Repository\WorkOrderRepository;
 use App\Security\Auth;
 use App\Security\Session;
-use App\Support\Clock;
+use App\Support\Config;
 use App\View\View;
 
 /**
@@ -21,6 +21,10 @@ use App\View\View;
  */
 final class DashboardController extends Controller
 {
+    private const PERIOD_DAYS = 30;
+    private const CHART_DAYS = 14;
+    private const LIST_SIZE = 6;
+
     public function __construct(
         View $view,
         Session $session,
@@ -29,7 +33,7 @@ final class DashboardController extends Controller
         private readonly WorkOrderRepository $workOrders,
         private readonly ReportRepository $reports,
         private readonly NotificationRepository $notifications,
-        private readonly Clock $clock,
+        private readonly Config $config,
     ) {
         parent::__construct($view, $session, $auth);
     }
@@ -37,29 +41,25 @@ final class DashboardController extends Controller
     public function index(Request $request): Response
     {
         $user = $this->user();
-        $since = $this->clock->sql($this->clock->now()->modify('-30 days'));
+        $since = $this->reports->periodStart(self::PERIOD_DAYS, $this->config->timezone);
         $data = [
             'counts' => $this->tickets->countByStatus($user),
             'notifications' => $this->notifications->forUser($user->id, 5),
-            'now' => $this->clock->now(),
         ];
 
         return match ($user->role) {
             Role::Admin, Role::Attendant => $this->render('pages/dashboard/staff', $data + [
-                'queue' => $this->tickets->list($user, ['status' => 'queue'], 6, 0),
-                'mine' => $this->tickets->list($user, ['scope' => 'mine', 'status' => 'active'], 6, 0),
+                'queue' => $this->tickets->list($user, ['status' => 'queue'], self::LIST_SIZE, 0),
+                'mine' => $this->tickets->list($user, ['scope' => 'mine', 'status' => 'active'], self::LIST_SIZE, 0),
                 'awaiting' => $this->workOrders->list(['status' => 'available'], 5, 0),
                 'overdue' => $this->workOrders->list(['status' => 'overdue'], 5, 0),
                 'summary' => $this->reports->summary($since),
-                'daily' => $this->reports->daily(14, date_default_timezone_get()),
+                'daily' => $this->reports->daily(self::CHART_DAYS, $this->config->timezone),
             ]),
             Role::Technician => $this->render('pages/dashboard/technician', $data + [
                 'mine' => $this->workOrders->forTechnician($user->id, activeOnly: true),
-                'available' => $this->workOrders->available(6),
-                'performance' => array_values(array_filter(
-                    $this->reports->technicianPerformance($since),
-                    static fn (array $row): bool => $row['id'] === $user->id,
-                ))[0] ?? null,
+                'available' => $this->workOrders->available(self::LIST_SIZE),
+                'performance' => $this->reports->technicianPerformance($since, $user->id)[0] ?? null,
             ]),
             Role::Client => $this->render('pages/dashboard/client', $data + [
                 'recent' => $this->tickets->list($user, [], 8, 0),

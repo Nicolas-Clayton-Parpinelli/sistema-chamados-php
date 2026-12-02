@@ -4,23 +4,17 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers;
 
-use App\Domain\AuthorizationException;
 use App\Domain\Role;
+use App\Exception\AuthorizationException;
+use App\Exception\BusinessRuleException;
 use App\Http\Request;
 use App\Http\Response;
-use App\Repository\AttachmentRepository;
-use App\Repository\CommentRepository;
 use App\Repository\CompanyRepository;
-use App\Repository\TicketEventRepository;
-use App\Repository\TicketRepository;
-use App\Repository\UserRepository;
-use App\Repository\WorkOrderRepository;
 use App\Security\Auth;
 use App\Security\Policy;
 use App\Security\Session;
+use App\Service\TicketQueryService;
 use App\Service\TicketService;
-use App\Support\Clock;
-use App\Support\Paginator;
 use App\View\View;
 
 final class TicketController extends Controller
@@ -30,15 +24,9 @@ final class TicketController extends Controller
         Session $session,
         Auth $auth,
         private readonly TicketService $service,
-        private readonly TicketRepository $tickets,
-        private readonly WorkOrderRepository $workOrders,
-        private readonly CommentRepository $comments,
-        private readonly AttachmentRepository $attachments,
-        private readonly TicketEventRepository $events,
+        private readonly TicketQueryService $queries,
         private readonly CompanyRepository $companies,
-        private readonly UserRepository $users,
         private readonly Policy $policy,
-        private readonly Clock $clock,
     ) {
         parent::__construct($view, $session, $auth);
     }
@@ -54,16 +42,12 @@ final class TicketController extends Controller
             'scope' => $request->query('scope'),
             'company_id' => $user->role->isStaff() ? $request->queryInt('company') : 0,
         ];
-        $paginator = new Paginator($this->tickets->count($user, $filters), $request->queryInt('page', 1), 15);
 
-        return $this->render('pages/tickets/index', [
-            'tickets' => $this->tickets->list($user, $filters, $paginator->perPage, $paginator->offset()),
-            'paginator' => $paginator,
+        return $this->render('pages/tickets/index', $this->queries->list($user, $filters, $request->queryInt('page', 1)) + [
             'filters' => $filters,
             'query' => ['status' => $filters['status'], 'priority' => $filters['priority'], 'category' => $filters['category'],
                 'q' => $filters['search'], 'scope' => $filters['scope'], 'company' => $filters['company_id']],
             'companies' => $user->role->isStaff() ? $this->companies->allActive() : [],
-            'counts' => $this->tickets->countByStatus($user),
         ]);
     }
 
@@ -89,27 +73,8 @@ final class TicketController extends Controller
 
     public function show(Request $request): Response
     {
-        $user = $this->user();
-        $ticket = $this->service->get($user, $request->paramInt('id'));
-        $workOrders = $this->policy->viewWorkOrders($user) || $user->role === Role::Client
-            ? $this->workOrders->forTicket($ticket->id)
-            : [];
-        $active = null;
-        foreach ($workOrders as $workOrder) {
-            if ($workOrder->status->isActive()) {
-                $active = $workOrder;
-            }
-        }
-
         return $this->render('pages/tickets/show', [
-            'ticket' => $ticket,
-            'workOrders' => $workOrders,
-            'activeWorkOrder' => $active,
-            'comments' => $this->comments->forTicket($ticket->id, $this->policy->viewInternalNotes($user)),
-            'attachments' => $this->attachments->forTicket($ticket->id),
-            'events' => $this->events->forTicket($ticket->id),
-            'technicians' => $user->role->isInternal() ? $this->users->activeByRole(Role::Technician) : [],
-            'now' => $this->clock->now(),
+            'details' => $this->queries->details($this->user(), $request->paramInt('id')),
         ]);
     }
 
@@ -118,7 +83,7 @@ final class TicketController extends Controller
         $user = $this->user();
         $ticket = $this->service->get($user, $request->paramInt('id'));
         if (!$this->policy->editTicket($user, $ticket)) {
-            throw new AuthorizationException('Este chamado não pode mais ser editado.');
+            throw new BusinessRuleException('Este chamado não pode mais ser editado.');
         }
 
         return $this->render('pages/tickets/form', ['ticket' => $ticket, 'companies' => []]);

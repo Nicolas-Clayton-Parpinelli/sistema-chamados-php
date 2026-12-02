@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Http;
 
+use App\Support\UploadedFile;
+
 /**
  * Requisição HTTP imutável. Criada a partir das superglobais apenas no front controller;
  * o restante da aplicação (e os testes) trabalham só com este objeto.
@@ -31,7 +33,10 @@ final class Request
     ) {
     }
 
-    public static function fromGlobals(): self
+    /**
+     * @param bool $trustProxy true só atrás de um proxy confiável (Render/Cloudflare)
+     */
+    public static function fromGlobals(bool $trustProxy = false): self
     {
         $headers = [];
         foreach ($_SERVER as $key => $value) {
@@ -55,13 +60,14 @@ final class Request
         $path = is_string($path) ? $path : '/';
         $path = '/' . trim((string) preg_replace('#/+#', '/', rawurldecode($path)), '/');
 
-        // Atrás de proxy (Render/Cloudflare), o IP real e o protocolo chegam por cabeçalhos.
-        // Eles só são considerados com TRUST_PROXY=true, porque fora de um proxy o cliente poderia forjá-los.
+        // Atrás de proxy, o IP real e o protocolo chegam por cabeçalhos. Fora de um proxy confiável o cliente
+        // poderia forjá-los, por isso só valem com TRUST_PROXY=true. No Render a borda é o Cloudflare, que
+        // sobrescreve CF-Connecting-IP; sem ele, usa-se o último IP do X-Forwarded-For (o que o proxy anexou).
         $ip = (string) ($_SERVER['REMOTE_ADDR'] ?? '127.0.0.1');
         $secure = isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off' && $_SERVER['HTTPS'] !== '';
-        if (\App\Support\Config::env('TRUST_PROXY') === 'true') {
-            $forwardedFor = $headers['x-forwarded-for'] ?? '';
-            $ip = $headers['cf-connecting-ip'] ?? ($forwardedFor !== '' ? trim(explode(',', $forwardedFor)[0]) : $ip);
+        if ($trustProxy) {
+            $forwarded = array_values(array_filter(array_map('trim', explode(',', $headers['x-forwarded-for'] ?? ''))));
+            $ip = $headers['cf-connecting-ip'] ?? ($forwarded !== [] ? $forwarded[count($forwarded) - 1] : $ip);
             $secure = $secure || ($headers['x-forwarded-proto'] ?? '') === 'https';
         }
 
@@ -182,13 +188,5 @@ final class Request
         $query = http_build_query($this->query);
 
         return $this->path . ($query !== '' ? '?' . $query : '');
-    }
-
-    /**
-     * @return array<string, mixed>
-     */
-    public function queryAll(): array
-    {
-        return $this->query;
     }
 }

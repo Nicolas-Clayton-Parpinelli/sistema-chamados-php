@@ -26,7 +26,6 @@ final class ProfileController extends Controller
     public function update(Request $request): Response
     {
         $this->users->updateProfile($this->user(), $request->all());
-        $this->auth->refresh();
 
         return $this->redirect('/profile', 'Perfil atualizado.');
     }

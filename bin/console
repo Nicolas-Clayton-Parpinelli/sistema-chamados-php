@@ -6,10 +6,10 @@ declare(strict_types=1);
 use App\Application;
 use App\Database\DemoSeeder;
 use App\Database\Migrator;
-use App\Domain\Role;
-use App\Repository\UserRepository;
+use App\Exception\ValidationException;
 use App\Service\DemoService;
 use App\Service\MaintenanceService;
+use App\Service\UserService;
 use App\Support\Config;
 
 /*
@@ -51,30 +51,23 @@ try {
 
         case 'admin:create':
             [$name, $email] = [$argv[2] ?? '', $argv[3] ?? ''];
-            if ($name === '' || filter_var($email, FILTER_VALIDATE_EMAIL) === false) {
+            if ($name === '' || $email === '') {
                 fwrite(STDERR, "Uso: php bin/console admin:create \"Nome\" email@empresa.com\n");
                 exit(1);
             }
             echo 'Senha (mín. 8 caracteres, letras e números): ';
             $password = trim((string) fgets(STDIN));
-            if (strlen($password) < 8 || !preg_match('/[A-Za-z]/', $password) || !preg_match('/\d/', $password)) {
-                fwrite(STDERR, "Senha fraca.\n");
-                exit(1);
-            }
-            $id = $container->get(UserRepository::class)->create([
-                'name' => $name,
-                'email' => mb_strtolower($email),
-                'password_hash' => password_hash($password, PASSWORD_DEFAULT),
-                'role' => Role::Admin->value,
-                'company_id' => null,
-                'phone' => null,
-            ]);
+            // Mesmas regras de validação da tela de usuários (UserService).
+            $id = $container->get(UserService::class)->createFirstAdmin($name, $email, $password);
             echo "Administrador #{$id} criado.\n";
             break;
 
         default:
             echo "Comandos: migrate | demo:seed | demo:reset-if-due | maintenance:run | admin:create\n";
     }
+} catch (ValidationException $e) {
+    fwrite(STDERR, implode("\n", $e->errors) . "\n");
+    exit(1);
 } catch (Throwable $e) {
     fwrite(STDERR, '[erro] ' . $e->getMessage() . "\n");
     exit(1);

@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers;
 
-use App\Domain\NotFoundException;
+use App\Exception\AuthorizationException;
+use App\Exception\NotFoundException;
 use App\Http\Request;
 use App\Http\Response;
 use App\Repository\CompanyRepository;
 use App\Repository\UserRepository;
 use App\Security\Auth;
+use App\Security\Policy;
 use App\Security\Session;
 use App\Service\UserService;
 use App\Support\Paginator;
@@ -17,6 +19,8 @@ use App\View\View;
 
 final class UserController extends Controller
 {
+    private const PER_PAGE = 20;
+
     public function __construct(
         View $view,
         Session $session,
@@ -24,18 +28,20 @@ final class UserController extends Controller
         private readonly UserService $service,
         private readonly UserRepository $users,
         private readonly CompanyRepository $companies,
+        private readonly Policy $policy,
     ) {
         parent::__construct($view, $session, $auth);
     }
 
     public function index(Request $request): Response
     {
+        $this->authorizeAdmin();
         $filters = [
             'search' => mb_substr($request->query('q'), 0, 100),
             'role' => $request->query('role'),
             'status' => $request->query('status'),
         ];
-        $paginator = new Paginator($this->users->count($filters), $request->queryInt('page', 1), 20);
+        $paginator = new Paginator($this->users->count($filters), $request->queryInt('page', 1), self::PER_PAGE);
 
         return $this->render('pages/users/index', [
             'users' => $this->users->list($filters, $paginator->perPage, $paginator->offset()),
@@ -47,6 +53,7 @@ final class UserController extends Controller
 
     public function create(Request $request): Response
     {
+        $this->authorizeAdmin();
         return $this->render('pages/users/form', ['editing' => null, 'companies' => $this->companies->allActive(), 'protected' => false]);
     }
 
@@ -59,6 +66,7 @@ final class UserController extends Controller
 
     public function edit(Request $request): Response
     {
+        $this->authorizeAdmin();
         $editing = $this->users->find($request->paramInt('id')) ?? throw new NotFoundException('Usuário não encontrado.');
 
         return $this->render('pages/users/form', [
@@ -81,5 +89,12 @@ final class UserController extends Controller
         $this->service->setActive($this->user(), $request->paramInt('id'), $activate);
 
         return $this->redirect('/users', $activate ? 'Usuário reativado.' : 'Usuário desativado. Ele não consegue mais entrar no sistema.');
+    }
+
+    private function authorizeAdmin(): void
+    {
+        if (!$this->policy->manageUsers($this->user())) {
+            throw new AuthorizationException();
+        }
     }
 }

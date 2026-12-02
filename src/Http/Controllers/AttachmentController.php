@@ -30,10 +30,7 @@ final class AttachmentController extends Controller
     {
         $result = $this->service->download($this->user(), $request->paramInt('id'));
         $attachment = $result['attachment'];
-        // Imagens e PDF abrem no navegador; o resto é sempre baixado.
-        $inline = $attachment->isImage() || $attachment->mimeType === 'application/pdf';
-
-        return Response::download($result['content'], $attachment->originalName, $attachment->mimeType, $inline)
+        return Response::download($result['content'], $attachment->originalName, $attachment->mimeType, $attachment->opensInBrowser())
             ->withHeader('Content-Security-Policy', "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox");
     }
 }

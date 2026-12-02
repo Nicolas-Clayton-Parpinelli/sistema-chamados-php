@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http;
 
 use App\Domain\Role;
+use App\Exception\MethodNotAllowedException;
 
 /**
  * Roteador simples com parâmetros nomeados: '/tickets/{id}' casa com '/tickets/42'.
@@ -46,7 +47,7 @@ final class Router
     /**
      * @return array{0: Route, 1: array<string, string>}|null
      *
-     * @throws MethodNotAllowed se o caminho existe mas com outro método
+     * @throws MethodNotAllowedException se o caminho existe mas com outro método
      */
     public function match(string $method, string $path): ?array
     {
@@ -65,7 +66,7 @@ final class Router
             return [$route, array_map('strval', $params)];
         }
         if ($pathMatched) {
-            throw new MethodNotAllowed();
+            throw new MethodNotAllowedException();
         }
 
         return null;

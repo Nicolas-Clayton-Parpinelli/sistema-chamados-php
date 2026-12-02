@@ -9,28 +9,30 @@ use App\Http\Response;
 use App\Repository\ReportRepository;
 use App\Security\Auth;
 use App\Security\Session;
-use App\Support\Clock;
+use App\Support\Config;
 use App\View\View;
 
 final class ReportController extends Controller
 {
     private const PERIODS = [7 => 'Últimos 7 dias', 30 => 'Últimos 30 dias', 90 => 'Últimos 90 dias'];
+    private const DEFAULT_DAYS = 30;
+    private const MAX_CHART_DAYS = 30;
 
     public function __construct(
         View $view,
         Session $session,
         Auth $auth,
         private readonly ReportRepository $reports,
-        private readonly Clock $clock,
+        private readonly Config $config,
     ) {
         parent::__construct($view, $session, $auth);
     }
 
     public function index(Request $request): Response
     {
-        $days = $request->queryInt('days', 30);
-        $days = array_key_exists($days, self::PERIODS) ? $days : 30;
-        $since = $this->clock->sql($this->clock->now()->modify("-{$days} days"));
+        $days = $request->queryInt('days', self::DEFAULT_DAYS);
+        $days = array_key_exists($days, self::PERIODS) ? $days : self::DEFAULT_DAYS;
+        $since = $this->reports->periodStart($days, $this->config->timezone);
 
         return $this->render('pages/reports/index', [
             'days' => $days,
@@ -39,7 +41,7 @@ final class ReportController extends Controller
             'byStatus' => $this->reports->countBy('status', $since),
             'byPriority' => $this->reports->countBy('priority', $since),
             'byCategory' => $this->reports->countBy('category', $since),
-            'daily' => $this->reports->daily(min($days, 30), date_default_timezone_get()),
+            'daily' => $this->reports->daily(min($days, self::MAX_CHART_DAYS), $this->config->timezone),
             'technicians' => $this->reports->technicianPerformance($since),
             'attendants' => $this->reports->attendantPerformance($since),
             'companies' => $this->reports->topCompanies($since),

@@ -23,8 +23,8 @@ final class Response
 
     public static function redirect(string $location, int $status = 303): self
     {
-        // Só redireciona para caminhos internos (evita open redirect).
-        if (!str_starts_with($location, '/') || str_starts_with($location, '//')) {
+        // Só redireciona para caminhos internos (evita open redirect, inclusive "//site" e "/\\site").
+        if (!str_starts_with($location, '/') || str_starts_with($location, '//') || str_starts_with($location, '/\\')) {
             $location = '/';
         }
 
@@ -87,6 +87,10 @@ final class Response
         return $this->headers;
     }
 
+    /**
+     * Envia a resposta e libera a conexão, para que tarefas do Kernel::terminate() rodem depois
+     * sem atrasar o usuário.
+     */
     public function send(): void
     {
         if (!headers_sent()) {
@@ -94,7 +98,16 @@ final class Response
             foreach ($this->headers as $name => $value) {
                 header("{$name}: {$value}");
             }
+            header('Content-Length: ' . strlen($this->body));
         }
         echo $this->body;
+        if (function_exists('fastcgi_finish_request')) {
+            fastcgi_finish_request();
+        } else {
+            while (ob_get_level() > 0) {
+                ob_end_flush();
+            }
+            flush();
+        }
     }
 }

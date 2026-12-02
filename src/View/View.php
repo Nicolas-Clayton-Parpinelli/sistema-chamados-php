@@ -8,6 +8,8 @@ use App\Domain\User;
 use App\Security\Csrf;
 use App\Security\Policy;
 use App\Security\Session;
+use App\Support\Clock;
+use DateTimeImmutable;
 use RuntimeException;
 
 /**
@@ -23,9 +25,6 @@ final class View
     /** @var array<string, mixed> */
     private array $shared = [];
 
-    /** @var array<string, string> */
-    private array $sections = [];
-
     public function __construct(
         private readonly string $templatesPath,
         private readonly string $publicPath,
@@ -34,7 +33,14 @@ final class View
         public readonly Policy $policy,
         public readonly string $appName,
         public readonly bool $demoMode,
+        private readonly Clock $clock,
     ) {
+    }
+
+    /** "Agora" da aplicação, para datas relativas ("há 5 minutos") nas telas. */
+    public function now(): DateTimeImmutable
+    {
+        return $this->clock->now();
     }
 
     public function share(string $key, mixed $value): void
@@ -63,10 +69,6 @@ final class View
         return $this->renderFile('partials/' . $template, $data);
     }
 
-    public function csrfToken(): string
-    {
-        return $this->csrf->token();
-    }
 
     public function csrfField(): string
     {
@@ -88,12 +90,6 @@ final class View
         return is_array($errors) && isset($errors[$field]) && is_string($errors[$field]) ? $errors[$field] : null;
     }
 
-    public function hasErrors(): bool
-    {
-        $errors = $this->session->getFlash('errors', []);
-
-        return is_array($errors) && $errors !== [];
-    }
 
     /**
      * Atributos de acessibilidade para um campo com possível erro.
@@ -170,21 +166,8 @@ final class View
         return $path . ($query !== '' ? '?' . $query : '');
     }
 
-    public function startSection(string $name): void
-    {
-        $this->sections[$name] = '';
-        ob_start();
-    }
 
-    public function endSection(string $name): void
-    {
-        $this->sections[$name] = (string) ob_get_clean();
-    }
 
-    public function section(string $name): string
-    {
-        return $this->sections[$name] ?? '';
-    }
 
     /**
      * @param array<string, mixed> $data

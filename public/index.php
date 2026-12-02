@@ -25,5 +25,6 @@ $config = Config::fromEnvironment(__DIR__ . '/../.env');
 ini_set('display_errors', $config->debug ? '1' : '0');
 error_reporting(E_ALL);
 
-$container = Application::container($config);
-$container->get(Kernel::class)->handle(Request::fromGlobals())->send();
+$kernel = Application::container($config)->get(Kernel::class);
+$kernel->handle(Request::fromGlobals($config->trustProxy))->send();
+$kernel->terminate();

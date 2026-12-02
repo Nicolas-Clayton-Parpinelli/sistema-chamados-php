@@ -9,13 +9,19 @@ use App\Http\Request;
 use App\Http\Response;
 use App\Security\Auth;
 use App\Security\Csrf;
+use App\Security\DemoGuard;
 use App\Security\Session;
 use App\View\View;
 
 final class AuthController extends Controller
 {
-    public function __construct(View $view, Session $session, Auth $auth, private readonly Csrf $csrf)
-    {
+    public function __construct(
+        View $view,
+        Session $session,
+        Auth $auth,
+        private readonly Csrf $csrf,
+        private readonly DemoGuard $demo,
+    ) {
         parent::__construct($view, $session, $auth);
     }
 
@@ -26,7 +32,7 @@ final class AuthController extends Controller
         }
 
         $demoAccounts = [];
-        if ($this->view->demoMode) {
+        if ($this->demo->isEnabled()) {
             $demoAccounts = [
                 ['role' => 'Administrador', 'email' => DemoSeeder::ACCOUNTS['admin'], 'hint' => 'Relatórios, usuários e empresas'],
                 ['role' => 'Atendente', 'email' => DemoSeeder::ACCOUNTS['attendant'], 'hint' => 'Triagem e criação de OS'],
@@ -37,7 +43,7 @@ final class AuthController extends Controller
 
         return Response::html($this->view->render('pages/auth/login', [
             'demoAccounts' => $demoAccounts,
-            'demoPassword' => DemoSeeder::PASSWORD,
+            'demoPassword' => $this->demo->isEnabled() ? DemoSeeder::PASSWORD : null,
         ], 'layouts/guest'));
     }
 
