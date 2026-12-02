@@ -89,8 +89,8 @@ final class WorkOrderTeamTest extends IntegrationTestCase
         try {
             $this->workOrders->addTechnician($this->attendant, $id, $primary->id);
             self::fail('Técnico duplicado');
-        } catch (DomainException) {
-            self::assertTrue(true);
+        } catch (DomainException $e) {
+            self::assertStringContainsString('já está nesta OS', $e->getMessage());
         }
 
         $this->expectException(DomainException::class);

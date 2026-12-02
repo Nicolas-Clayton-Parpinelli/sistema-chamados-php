@@ -116,6 +116,7 @@ abstract class IntegrationTestCase extends TestCase
     }
 
     /**
+     * @param array<string, string> $overrides
      * @return array<string, string>
      */
     protected function ticketInput(array $overrides = []): array
@@ -129,6 +130,9 @@ abstract class IntegrationTestCase extends TestCase
         ];
     }
 
+    /**
+     * @param list<mixed> $params
+     */
     protected function countRows(string $table, string $where = 'TRUE', array $params = []): int
     {
         return $this->db->fetchInt("SELECT COUNT(*) FROM {$table} WHERE {$where}", $params);

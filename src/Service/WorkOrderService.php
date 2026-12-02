@@ -336,7 +336,7 @@ class WorkOrderService
             if ($member->role === TechnicianRole::Primary) {
                 $promoted = $this->workOrders->promoteOldestSupport($workOrderId);
                 if ($promoted !== null) {
-                    $name = $this->users->find($promoted)?->name ?? 'Técnico';
+                    $name = $this->users->find($promoted)->name ?? 'Técnico';
                     $this->events->record($workOrder->ticketId, null, 'TECHNICIAN_PROMOTED', "{$name} passou a ser o técnico principal", null, null, $workOrderId);
                 }
             }
