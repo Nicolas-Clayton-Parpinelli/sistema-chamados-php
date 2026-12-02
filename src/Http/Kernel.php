@@ -7,6 +7,7 @@ namespace App\Http;
 use App\Container;
 use App\Database\Database;
 use App\Domain\AuditAction;
+use App\Domain\Limits;
 use App\Exception\AppException;
 use App\Exception\AuthorizationException;
 use App\Exception\BusinessRuleException;
@@ -34,6 +35,7 @@ final class Kernel
 {
     private const SENSITIVE_FIELDS = ['password', 'password_confirmation', 'current_password', '_token'];
     private const UNIQUE_VIOLATION = '23505';
+    private const OLD_INPUT_MAX_FIELDS = 30;
 
     public function __construct(
         private readonly Container $container,
@@ -157,12 +159,30 @@ final class Kernel
         return match (true) {
             $e instanceof ValidationException => $this->back($request, function () use ($session, $e, $request): void {
                 $session->flash('errors', $e->errors);
-                $session->flash('old', array_diff_key($request->all(), array_flip(self::SENSITIVE_FIELDS)));
+                $session->flash('old', self::oldInput($request));
                 $session->flash('error', $e->getMessage());
             }),
             $e instanceof BusinessRuleException => $this->back($request, static fn () => $session->flash('error', $e->getMessage())),
             default => $this->error($e->httpStatus(), self::title($e->httpStatus()), $e->getMessage()),
         };
+    }
+
+    /**
+     * O que o usuário digitou, para refazer o formulário. Só textos, sem senhas e cortados no tamanho
+     * máximo aceito: um POST gigante não vira uma sessão gigante no banco.
+     *
+     * @return array<string, string>
+     */
+    private static function oldInput(Request $request): array
+    {
+        $old = [];
+        foreach (array_diff_key($request->all(), array_flip(self::SENSITIVE_FIELDS)) as $key => $value) {
+            if (is_string($value) && count($old) < self::OLD_INPUT_MAX_FIELDS) {
+                $old[(string) $key] = mb_substr($value, 0, Limits::TEXT_MAX);
+            }
+        }
+
+        return $old;
     }
 
     private function auditDenied(Request $request, AuthorizationException $e): void

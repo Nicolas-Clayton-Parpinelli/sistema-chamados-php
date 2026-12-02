@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Functional;
 
+use App\Domain\Limits;
 use App\Domain\Role;
 use App\Http\Kernel;
 use App\Http\Request;
@@ -236,5 +237,16 @@ final class HttpTest extends IntegrationTestCase
         self::assertStringContainsString('Assumir chamado', $page);
         self::assertStringNotContainsString('Criar ordem de serviço', $page, 'só depois de assumir');
         self::assertStringContainsString('Nota interna', $page);
+    }
+
+    public function testOversizedInputIsNotStoredInTheSession(): void
+    {
+        $this->loginAs(Role::Client);
+
+        $this->request('POST', '/tickets', ['_token' => $this->service(Csrf::class)->token(), 'title' => str_repeat('x', 200_000)]);
+
+        $old = (array) $this->service(Session::class)->getFlash('old');
+        self::assertSame(Limits::TEXT_MAX, mb_strlen((string) ($old['title'] ?? '')));
+        self::assertArrayNotHasKey('_token', $old);
     }
 }
