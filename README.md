@@ -21,7 +21,6 @@ PHP orientado a objetos com PDO, MySQL, HTML, CSS e JavaScript (requisições AJ
 ## Estrutura
 
 ```
-TCC/
 ├── config/        conexão com o banco e constantes
 ├── classes/       Auth, User, Company, Ticket, WorkOrder, Notification, Upload, Log
 ├── controllers/   regras de cada tela
@@ -29,21 +28,25 @@ TCC/
 ├── ajax/          ações sem recarregar a página (despachar chamado, técnicos da OS, notificações)
 ├── api/           endpoint de chamados
 ├── cron/          verificação de chamados atrasados
+├── public/        CSS e JavaScript
+├── docs/          planejamento das regras do módulo de OS
+├── index.php      ponto de entrada e rotas
 └── BD.sql         criação das tabelas e dados de exemplo
 ```
 
 ## Como rodar
 
-1. Instale o XAMPP (Apache e MySQL) e copie a pasta `TCC` para `htdocs`.
-2. No phpMyAdmin, importe `TCC/BD.sql`.
-3. Em `TCC/config/database.php`, deixe `DB_NAME` igual ao nome do banco criado pelo script.
-4. Acesse `http://localhost/TCC/`.
+1. Instale o XAMPP (Apache e MySQL) e clone este repositório dentro de `htdocs`:
+   `git clone https://github.com/Nicolas-Clayton-Parpinelli/sistema-chamados-php.git`
+2. No phpMyAdmin, importe `BD.sql`.
+3. Em `config/database.php`, deixe `DB_NAME` igual ao nome do banco criado pelo script.
+4. Acesse `http://localhost/sistema-chamados-php/`. Se a pasta tiver outro nome, ajuste `BASE_URL` em `config/config.php`.
 
 Login de demonstração: `admin@sistema.com`, senha `password`. Também existem `atendente@sistema.com`, `tecnico1@sistema.com` e `tecnico2@sistema.com`, com a mesma senha.
 
 ## Planejamento
 
-O arquivo `TCC/read.txt` traz o planejamento das regras e dos casos especiais, como OS sem técnico disponível, técnico que sai da OS no meio do atendimento e prazo estourado.
+O arquivo [`docs/planejamento.md`](docs/planejamento.md) traz o planejamento das regras e dos casos especiais, como OS sem técnico disponível, técnico que sai da OS no meio do atendimento e prazo estourado.
 
 ## Meu papel
 

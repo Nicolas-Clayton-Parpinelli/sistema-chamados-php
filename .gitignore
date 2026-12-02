@@ -1,0 +1,11 @@
+# Logs gerados em tempo de execução
+logs/
+
+# Arquivos enviados pelos usuários
+public/uploads/
+
+# Sistema operacional e editores
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

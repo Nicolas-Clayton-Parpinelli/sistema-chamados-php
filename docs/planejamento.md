@@ -1,3 +1,7 @@
+# Planejamento do módulo de Ordens de Serviço
+
+> Trecho do documento de planejamento usado no desenvolvimento, a partir da seção 12 (casos especiais).
+
 over automaticamente e reatribuir para outro técnico
 - Notificar atendente da mudança
 
