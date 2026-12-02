@@ -1,0 +1,86 @@
+<?php
+/** @var App\View\View $view */
+/** @var list<array<string, mixed>> $users */
+/** @var App\Support\Paginator $paginator */
+/** @var array{search: string, role: string, status: string} $filters */
+/** @var array<string, mixed> $query */
+use App\Domain\Role;
+
+$view->share('title', 'Usuários');
+$me = $view->user;
+?>
+<div class="page-header">
+    <div>
+        <h1>Usuários</h1>
+        <p>Equipe interna (administradores, atendentes e técnicos) e usuários das empresas clientes.</p>
+    </div>
+    <div class="page-header__actions"><a class="btn btn--primary" href="/users/new"><?= icon('user-plus') ?> Novo usuário</a></div>
+</div>
+
+<section class="card">
+    <form class="filters" method="get" action="/users" role="search">
+        <label class="sr-only" for="u-q">Buscar</label>
+        <input class="input grow" id="u-q" type="search" name="q" value="<?= e($filters['search']) ?>" placeholder="Nome ou e-mail">
+        <label class="sr-only" for="u-role">Perfil</label>
+        <select class="input" id="u-role" name="role">
+            <option value="">Todos os perfis</option>
+            <?php foreach (Role::cases() as $role): ?>
+                <option value="<?= e($role->value) ?>"<?= $filters['role'] === $role->value ? ' selected' : '' ?>><?= e($role->label()) ?></option>
+            <?php endforeach; ?>
+        </select>
+        <label class="sr-only" for="u-status">Situação</label>
+        <select class="input" id="u-status" name="status">
+            <option value="">Ativos e inativos</option>
+            <option value="active"<?= $filters['status'] === 'active' ? ' selected' : '' ?>>Somente ativos</option>
+            <option value="inactive"<?= $filters['status'] === 'inactive' ? ' selected' : '' ?>>Somente inativos</option>
+        </select>
+        <button class="btn" type="submit"><?= icon('filter') ?> Filtrar</button>
+    </form>
+
+    <?php if ($users === []): ?>
+        <?= $view->partial('empty', ['iconName' => 'users', 'title' => 'Nenhum usuário encontrado', 'text' => 'Ajuste os filtros ou cadastre um novo usuário.']) ?>
+    <?php else: ?>
+        <div class="table-wrap">
+            <table class="table">
+                <thead>
+                    <tr>
+                        <th scope="col">Nome</th>
+                        <th scope="col">Perfil</th>
+                        <th scope="col" class="hide-sm">Empresa</th>
+                        <th scope="col" class="hide-sm">Último acesso</th>
+                        <th scope="col">Situação</th>
+                        <th scope="col"><span class="sr-only">Ações</span></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <?php foreach ($users as $row):
+                        $role = Role::from((string) $row['role']);
+                        $active = (bool) $row['is_active'];
+                        $lastLogin = isset($row['last_login_at']) ? new DateTimeImmutable((string) $row['last_login_at']) : null; ?>
+                        <tr>
+                            <td>
+                                <span class="table__title"><?= e($row['name']) ?></span>
+                                <span class="table__sub"><?= e($row['email']) ?></span>
+                            </td>
+                            <td><span class="badge badge--plain badge--<?= $role->isStaff() ? 'primary' : ($role === Role::Technician ? 'violet' : 'neutral') ?>"><?= e($role->label()) ?></span></td>
+                            <td class="hide-sm"><?= isset($row['company_name']) ? e($row['company_name']) : '<span class="muted">Equipe interna</span>' ?></td>
+                            <td class="hide-sm nowrap"><?= $lastLogin !== null ? e(relative_time($lastLogin)) : '<span class="muted">Nunca</span>' ?></td>
+                            <td><span class="badge badge--<?= $active ? 'success' : 'neutral' ?>"><?= $active ? 'Ativo' : 'Inativo' ?></span></td>
+                            <td class="num nowrap">
+                                <a class="btn btn--sm btn--ghost" href="/users/<?= e($row['id']) ?>/edit"><?= icon('edit') ?> Editar</a>
+                                <?php if ((int) $row['id'] !== $me?->id): ?>
+                                    <form class="inline-form" method="post" action="/users/<?= e($row['id']) ?>/toggle"<?= $active ? ' data-confirm="Desativar este usuário? Ele não conseguirá mais entrar."' : '' ?>>
+                                        <?= $view->csrfField() ?>
+                                        <input type="hidden" name="active" value="<?= $active ? '0' : '1' ?>">
+                                        <button class="btn btn--sm <?= $active ? 'btn--danger' : '' ?>" type="submit"><?= $active ? 'Desativar' : 'Reativar' ?></button>
+                                    </form>
+                                <?php endif; ?>
+                            </td>
+                        </tr>
+                    <?php endforeach; ?>
+                </tbody>
+            </table>
+        </div>
+    <?php endif; ?>
+    <?= $view->partial('pagination', ['paginator' => $paginator, 'path' => '/users', 'query' => $query]) ?>
+</section>

@@ -1,0 +1,23 @@
+<?php
+/** @var App\View\View $view */
+/** @var string $content */
+$pageTitle = $view->shared('title');
+$title = is_string($pageTitle) ? $pageTitle . ' · ' . $view->appName : $view->appName;
+?>
+<!doctype html>
+<html lang="pt-BR">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <meta name="description" content="Sistema de chamados de TI e ordens de serviço: abertura de chamados, triagem, equipe técnica e acompanhamento por SLA.">
+    <title><?= e($title) ?></title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="<?= e($view->asset('css/app.css')) ?>">
+    <script src="<?= e($view->asset('js/app.js')) ?>" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#conteudo">Pular para o conteúdo</a>
+<?= $content ?>
+</body>
+</html>
