@@ -201,7 +201,10 @@ final class Kernel
             $headers['Cache-Control'] = 'no-store, private';
         }
         foreach ($headers as $name => $value) {
-            $response = $response->withHeader($name, $value);
+            // Respeita cabeçalhos definidos pela própria resposta (ex.: CSP mais restrita nos anexos).
+            if ($response->header($name) === null) {
+                $response = $response->withHeader($name, $value);
+            }
         }
 
         return $response;
