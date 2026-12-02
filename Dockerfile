@@ -33,8 +33,9 @@ COPY composer.json ./
 RUN chmod +x /usr/local/bin/entrypoint bin/console \
     && sed -ri 's/^ServerTokens .*/ServerTokens Prod/; s/^ServerSignature .*/ServerSignature Off/' /etc/apache2/conf-available/security.conf
 
+# TRUST_PROXY fica desligado por padrão: ligue só atrás de um proxy confiável (no Render: TRUST_PROXY=true).
 ENV APP_ENV=production \
-    TRUST_PROXY=true \
+    TRUST_PROXY=false \
     PORT=10000
 
 EXPOSE 10000
