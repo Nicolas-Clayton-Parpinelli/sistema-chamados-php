@@ -1,60 +1,191 @@
-# Sistema de Chamados e Ordens de Serviço (PHP)
+# Central de Chamados — Sistema de Chamados e Ordens de Serviço
 
-Sistema web em que empresas abrem chamados de TI e a equipe de suporte acompanha cada atendimento, da triagem até a ordem de serviço concluída.
+[![CI](https://github.com/Nicolas-Clayton-Parpinelli/sistema-chamados-php/actions/workflows/ci.yml/badge.svg)](https://github.com/Nicolas-Clayton-Parpinelli/sistema-chamados-php/actions/workflows/ci.yml)
+![PHP 8.3](https://img.shields.io/badge/PHP-8.3-777bb4)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-336791)
+![PHPStan nível 8](https://img.shields.io/badge/PHPStan-n%C3%ADvel%208-brightgreen)
 
-É a primeira versão do meu TCC do Técnico em Manutenção e Suporte em Informática (ETEC de Araçatuba). Depois, o projeto foi refeito em Flask e PostgreSQL com o nome SupportOS.
+Sistema web em que empresas abrem chamados de TI e a equipe de suporte acompanha cada atendimento:
+triagem, ordem de serviço (OS) com prazo pela prioridade, equipe técnica com principal e apoio,
+alertas de atraso e relatórios de cumprimento de prazo (SLA).
+
+**Demonstração:** https://sistema-chamados-php.onrender.com
+(no plano gratuito do Render, o primeiro acesso depois de um tempo parado leva cerca de 50 segundos).
+
+| Perfil | E-mail | Senha |
+|---|---|---|
+| Administrador | `admin@demo.example` | `Demo@2026` |
+| Atendente | `atendente@demo.example` | `Demo@2026` |
+| Técnico | `tecnico@demo.example` | `Demo@2026` |
+| Cliente | `cliente@demo.example` | `Demo@2026` |
+
+A tela de login tem botões que entram direto com cada perfil. Os dados da demonstração voltam ao estado inicial uma vez por dia.
+
+![Painel do atendimento](docs/img/painel-atendimento.png)
 
 ## Funcionalidades
 
-- Quatro perfis, cada um com o seu painel: administrador, atendente, técnico e empresa cliente.
-- A empresa abre chamados, anexa arquivos e acompanha o andamento.
-- O atendente faz a triagem e transforma o chamado em ordem de serviço (OS).
-- Uma OS pode ter um ou mais técnicos, que veem as ordens disponíveis, assumem, concluem ou cancelam.
-- Comentários no chamado e notificações dentro do sistema.
-- Rotina agendada (cron) que encontra chamados atrasados e avisa os responsáveis.
-- Cadastro de empresas e usuários, relatórios para o administrador e registro das ações em log.
+**Cliente (empresa atendida)**
+- Abre chamados com categoria, prioridade, local e anexos (imagens, PDF, logs).
+- Acompanha a linha do tempo, conversa com o suporte e é avisado a cada etapa.
+- Confirma a solução para encerrar ou reabre explicando o que ainda não funciona.
 
-## Stack
+**Atendente**
+- Fila de triagem: assume o chamado, resolve remotamente ou cria a ordem de serviço.
+- Chamados de telefone: abre o chamado em nome da empresa.
+- Notas internas que o cliente não vê.
 
-PHP orientado a objetos com PDO, MySQL, HTML, CSS e JavaScript (requisições AJAX).
+**Técnico**
+- Lista de OS disponíveis: o primeiro a aceitar vira o técnico principal.
+- Chama técnicos de apoio, registra o que fez e conclui a sua parte.
+- Pode sair da OS no meio do atendimento informando o motivo.
 
-## Estrutura
+**Administrador**
+- Cadastro de empresas (com validação de CNPJ) e de usuários dos quatro perfis.
+- Relatórios: abertos × resolvidos por dia, SLA, tempo de primeira resposta, desempenho de técnicos e atendentes.
+- Auditoria de acessos e de alterações administrativas.
+
+## Regras de negócio
+
+As regras vieram do [planejamento do módulo de OS](docs/planejamento.md) e estão cobertas por testes:
+
+- **Ciclo de vida do chamado** centralizado numa máquina de estados (`TicketStatus`): nenhuma tela consegue levar o chamado a um estado inválido.
+- **Prazo pela prioridade**: alta em 4 h, média em 24 h, baixa em 72 h.
+- **Primeiro a aceitar leva**: o aceite trava a linha da OS (`SELECT ... FOR UPDATE`). Se dois técnicos clicarem juntos, só o primeiro entra. O banco também garante uma única OS ativa por chamado e um único técnico principal por OS (índices únicos parciais).
+- **Continuidade da equipe**: se o principal sai, o apoio mais antigo é promovido. Se ninguém sobra, a OS volta a ficar disponível para todos.
+- **Conclusão por partes**: a OS só termina quando todos os técnicos concluem. Fora do prazo, a justificativa é obrigatória.
+- **Escalonamento**: OS sem técnico há mais de 30 minutos avisa atendentes e administradores. Prazo estourado avisa a equipe da OS e o atendente responsável (uma vez só).
+- **Mudanças no meio do caminho**: chamado editado com OS ativa avisa os técnicos. Chamado cancelado cancela a OS e avisa quem estava indo atender.
+
+## Arquitetura
+
+PHP 8.3 sem framework, para mostrar os fundamentos: roteamento, injeção de dependências,
+sessão, CSRF e acesso a dados escritos e testados no próprio projeto.
+
+```mermaid
+flowchart LR
+    B[Navegador] --> K[Kernel<br/>sessão, CSRF, login, perfil,<br/>cabeçalhos de segurança]
+    K --> R[Router]
+    R --> C[Controllers<br/>finos]
+    C --> S[Serviços<br/>regras de negócio + Policy]
+    S --> Rep[Repositórios<br/>SQL com prepared statements]
+    Rep --> DB[(PostgreSQL)]
+    C --> V[Templates PHP<br/>com escape automático]
+```
 
 ```
-├── config/        conexão com o banco e constantes
-├── classes/       Auth, User, Company, Ticket, WorkOrder, Notification, Upload, Log
-├── controllers/   regras de cada tela
-├── views/         telas por perfil (dashboard, tickets, work_orders, users, companies, admin)
-├── ajax/          ações sem recarregar a página (despachar chamado, técnicos da OS, notificações)
-├── api/           endpoint de chamados
-├── cron/          verificação de chamados atrasados
-├── public/        CSS e JavaScript
-├── docs/          planejamento das regras do módulo de OS
-├── index.php      ponto de entrada e rotas
-└── BD.sql         criação das tabelas e dados de exemplo
+├── bin/console          migrations, dados de demonstração, rotina de manutenção
+├── database/migrations  esquema do banco (SQL versionado)
+├── docker/              Apache, PHP e script de inicialização do container
+├── public/              front controller, CSS, JavaScript e ícones
+├── src/
+│   ├── Domain/          enums (status, prioridade, perfis) e modelos de leitura
+│   ├── Http/            Kernel, Router, Request/Response e controllers
+│   ├── Repository/      consultas SQL
+│   ├── Security/        Auth, CSRF, Policy (autorização), sessão no banco, limite de login
+│   ├── Service/         casos de uso: chamados, OS, anexos, usuários, manutenção
+│   └── View/            renderização de templates
+├── templates/           telas (layouts, páginas e componentes)
+└── tests/               unitários, integração (PostgreSQL real) e funcionais (HTTP)
 ```
+
+Mais detalhes, com o modelo de dados e os diagramas de estado, em [docs/arquitetura.md](docs/arquitetura.md).
+
+## Segurança
+
+- Senhas com `password_hash` (bcrypt) e rehash automático; mesma mensagem para e-mail inexistente e senha errada.
+- Bloqueio de 15 minutos após 5 tentativas erradas por e-mail (ou 20 por IP).
+- Token CSRF conferido em todo `POST`; cookie de sessão `HttpOnly`, `SameSite=Lax` e `Secure`; id de sessão trocado no login.
+- Autorização em duas camadas: perfil por rota e regras finas na `Policy` (ex.: cliente só vê chamados da própria empresa; quem não pode ver recebe 404).
+- Consultas sempre com prepared statements; saída sempre escapada (`e()`).
+- Content Security Policy sem `unsafe-inline`, `X-Frame-Options`, HSTS e `nosniff`. Os gráficos são SVG gerados no servidor, sem scripts de terceiros.
+- Anexos validados pelo conteúdo (`finfo`), não pela extensão, com nome sanitizado e download forçado.
+- Auditoria de logins, bloqueios e alterações de usuários e empresas.
+
+## Qualidade
+
+- **Testes**: unitários, de integração contra PostgreSQL real e funcionais passando pelo Kernel HTTP (`composer test`).
+- **PHPStan nível 8** em `src` e `tests` (`composer analyse`).
+- **PHP-CS-Fixer** com PSR-12 (`composer lint`).
+- **CI no GitHub Actions**: estilo, análise estática, testes com cobertura e build da imagem Docker com teste de fumaça.
 
 ## Como rodar
 
-1. Instale o XAMPP (Apache e MySQL) e clone este repositório dentro de `htdocs`:
-   `git clone https://github.com/Nicolas-Clayton-Parpinelli/sistema-chamados-php.git`
-2. No phpMyAdmin, importe `BD.sql`.
-3. Em `config/database.php`, deixe `DB_NAME` igual ao nome do banco criado pelo script.
-4. Acesse `http://localhost/sistema-chamados-php/`. Se a pasta tiver outro nome, ajuste `BASE_URL` em `config/config.php`.
+### Com Docker (recomendado)
 
-Login de demonstração: `admin@sistema.com`, senha `password`. Também existem `atendente@sistema.com`, `tecnico1@sistema.com` e `tecnico2@sistema.com`, com a mesma senha.
+```bash
+git clone https://github.com/Nicolas-Clayton-Parpinelli/sistema-chamados-php.git
+cd sistema-chamados-php
+docker compose up --build
+```
 
-## Planejamento
+Acesse http://localhost:8080 e entre com uma das contas de demonstração.
 
-O arquivo [`docs/planejamento.md`](docs/planejamento.md) traz o planejamento das regras e dos casos especiais, como OS sem técnico disponível, técnico que sai da OS no meio do atendimento e prazo estourado.
+### Sem Docker
 
-## Meu papel
+Requisitos: PHP 8.3 com `pdo_pgsql`, Composer e PostgreSQL 15+.
 
-Desenvolvido com apoio de IA; defini os requisitos e as regras, testei e estudei o código a fundo para apresentar.
+```bash
+composer install
+cp .env.example .env              # ajuste a DATABASE_URL
+php bin/console migrate
+php bin/console demo:seed         # dados de exemplo (opcional)
+php -S localhost:8080 -t public public/index.php
+```
 
-## Status
+### Testes
 
-Primeira versão do TCC, de 2025. Não está em produção. A versão final é o SupportOS, feito em Flask.
+```bash
+createdb chamados_test
+TEST_DATABASE_URL=postgres://usuario:senha@127.0.0.1:5432/chamados_test composer test
+```
+
+### Rotina de manutenção
+
+O escalonamento e os alertas de atraso rodam sozinhos durante o uso (no máximo a cada 5 minutos).
+Em servidor próprio, também dá para agendar no cron:
+
+```
+*/5 * * * * php /caminho/bin/console maintenance:run
+```
+
+## Deploy
+
+A demonstração roda no **Render** (container Docker) com banco **PostgreSQL no Supabase**.
+Ao subir, o container aplica as migrations e, no modo demonstração, recria os dados de exemplo se tiverem mais de 24 horas.
+
+| Variável | Para que serve |
+|---|---|
+| `DATABASE_URL` | Conexão com o PostgreSQL (`postgres://usuario:senha@host:5432/banco?sslmode=require`) |
+| `APP_ENV` | `production` desliga as mensagens de erro detalhadas |
+| `DEMO_MODE` | `true` mostra as contas de exemplo e reinicia os dados diariamente |
+| `TRUST_PROXY` | `true` atrás do proxy do Render, para ler o IP real e o HTTPS |
+
+## Decisões técnicas
+
+- **PostgreSQL**: índices únicos parciais garantem regras no próprio banco, e o `FOR UPDATE` resolve a disputa pelo aceite da OS.
+- **Anexos e sessões no banco**: o disco do plano gratuito do Render é apagado a cada deploy, então nada fica só no sistema de arquivos.
+- **Relógio injetável (`Clock`)**: prazos, atrasos e escalonamento são testados com o tempo congelado, sem esperar horas de verdade.
+- **Sem framework e sem dependências em produção**: o `vendor` de produção é só o autoload do Composer.
+
+## Histórico
+
+A primeira versão foi o meu TCC do Técnico em Manutenção e Suporte em Informática (ETEC de Araçatuba), em 2025,
+feita em PHP com MySQL. Em 2026 o projeto foi reescrito do zero, com arquitetura em camadas, PostgreSQL, testes
+automatizados, novo design e deploy na nuvem. O planejamento original das regras está em [docs/planejamento.md](docs/planejamento.md).
+A evolução do mesmo tema em Python é o SupportOS (Flask).
+
+Desenvolvido com apoio de IA; defini os requisitos e as regras, testei e estudei o código a fundo.
+
+## Telas
+
+| | |
+|---|---|
+| ![Login](docs/img/login.png) | ![Chamado com OS](docs/img/chamado-com-os.png) |
+| ![Relatórios](docs/img/relatorios.png) | ![OS disponíveis para o técnico](docs/img/os-disponiveis-tecnico.png) |
+| ![Painel do cliente](docs/img/painel-cliente.png) | ![Modo escuro](docs/img/painel-modo-escuro.png) |
+
+<img src="docs/img/celular-chamado.png" alt="Chamado no celular" width="260">
 
 ---
 
