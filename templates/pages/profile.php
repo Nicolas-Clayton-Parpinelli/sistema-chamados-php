@@ -1,6 +1,7 @@
 <?php
 /** @var App\View\View $view */
 /** @var bool $protected */
+use App\Domain\Limits;
 $view->share('title', 'Meu perfil');
 $user = $view->user;
 assert($user !== null);
@@ -19,7 +20,7 @@ assert($user !== null);
             <?= $view->csrfField() ?>
             <div class="field">
                 <label for="name">Nome <span class="required" aria-hidden="true">*</span></label>
-                <input class="input" id="name" name="name" required maxlength="120" autocomplete="name" value="<?= e($view->old('name', $user->name)) ?>"<?= $view->fieldAttrs('name') ?>>
+                <input class="input" id="name" name="name" required minlength="<?= Limits::NAME_MIN ?>" maxlength="<?= Limits::NAME_MAX ?>" autocomplete="name" value="<?= e($view->old('name', $user->name)) ?>"<?= $view->fieldAttrs('name') ?>>
                 <?= $view->fieldError('name') ?>
             </div>
             <div class="field">
@@ -54,7 +55,7 @@ assert($user !== null);
                 </div>
                 <div class="field">
                     <label for="password">Nova senha</label>
-                    <input class="input" id="password" name="password" type="password" autocomplete="new-password" minlength="8" required aria-describedby="password-hint"<?= $view->fieldAttrs('password') ?>>
+                    <input class="input" id="password" name="password" type="password" autocomplete="new-password" minlength="<?= Limits::PASSWORD_MIN ?>" maxlength="<?= Limits::PASSWORD_MAX_BYTES ?>" required aria-describedby="password-hint"<?= $view->fieldAttrs('password') ?>>
                     <p class="field__hint" id="password-hint">Mínimo de 8 caracteres, com letras e números.</p>
                     <?= $view->fieldError('password') ?>
                 </div>

@@ -17,7 +17,7 @@ $title = is_string($pageTitle) ? $pageTitle . ' · ' . $view->appName : $view->a
     <title><?= e($title) ?></title>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml">
     <link rel="stylesheet" href="<?= e($view->asset('css/app.css')) ?>">
-    <script src="<?= e($view->asset('js/app.js')) ?>" defer></script>
+    <script type="module" src="<?= e($view->asset('js/app.js')) ?>"></script>
 </head>
 <body>
 <a class="skip-link" href="#conteudo">Pular para o conteúdo</a>

@@ -1,11 +1,10 @@
 <?php
 /** @var App\View\View $view */
 /** @var list<App\Domain\WorkOrder> $workOrders */
-/** @var DateTimeImmutable $now */
 ?>
 <ul class="list">
     <?php foreach ($workOrders as $wo):
-        $overdue = $wo->isOverdue($now);
+        $overdue = $wo->isOverdue($view->now());
         $primary = $wo->primary(); ?>
         <li class="list__item">
             <span class="category-icon" title="<?= e($wo->category->label()) ?>"><?= icon($wo->category->icon()) ?></span>
@@ -16,9 +15,9 @@
                     <span><?= icon('building') ?><?= e($wo->companyName) ?></span>
                     <?php if ($primary !== null): ?><span><?= icon('user') ?><?= e($primary->name) ?><?= count($wo->team) > 1 ? ' +' . e(count($wo->team) - 1) : '' ?></span><?php endif; ?>
                     <?php if ($wo->status->isActive()): ?>
-                        <span class="<?= $overdue ? 'text-danger' : '' ?>"><?= icon('clock') ?><?= $overdue ? 'venceu ' : 'prazo ' ?><?= e(relative_time($wo->deadlineAt, $now)) ?></span>
+                        <span class="<?= $overdue ? 'text-danger' : '' ?>"><?= icon('clock') ?><?= $overdue ? 'venceu ' : 'prazo ' ?><?= e(relative_time($wo->deadlineAt, $view->now())) ?></span>
                     <?php elseif ($wo->completedAt !== null): ?>
-                        <span><?= icon('check') ?>concluída <?= e(relative_time($wo->completedAt, $now)) ?></span>
+                        <span><?= icon('check') ?>concluída <?= e(relative_time($wo->completedAt, $view->now())) ?></span>
                     <?php endif; ?>
                 </div>
             </div>

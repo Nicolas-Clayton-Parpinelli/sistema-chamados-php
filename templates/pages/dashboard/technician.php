@@ -2,11 +2,10 @@
 /** @var App\View\View $view */
 /** @var list<App\Domain\WorkOrder> $mine */
 /** @var list<App\Domain\WorkOrder> $available */
-/** @var array{id: int, name: string, assignments: int, completed: int, active: int, avg_hours: ?float, on_time_rate: ?float}|null $performance */
+/** @var array{id: int, name: string, assignments: int, completed: int, active: int, left: int, avg_hours: ?float, on_time_rate: ?float}|null $performance */
 /** @var list<App\Domain\Notification> $notifications */
-/** @var DateTimeImmutable $now */
 $view->share('title', 'Painel');
-$overdueCount = count(array_filter($mine, static fn (App\Domain\WorkOrder $wo): bool => $wo->isOverdue($now)));
+$overdueCount = count(array_filter($mine, static fn (App\Domain\WorkOrder $wo): bool => $wo->isOverdue($view->now())));
 ?>
 <div class="page-header">
     <div>
@@ -48,7 +47,7 @@ $overdueCount = count(array_filter($mine, static fn (App\Domain\WorkOrder $wo): 
             <?php if ($mine === []): ?>
                 <?= $view->partial('empty', ['iconName' => 'clipboard', 'title' => 'Nenhuma OS com você', 'text' => 'Aceite uma OS disponível para começar um atendimento.']) ?>
             <?php else: ?>
-                <?= $view->partial('work_order_list', ['workOrders' => $mine, 'now' => $now]) ?>
+                <?= $view->partial('work_order_list', ['workOrders' => $mine]) ?>
             <?php endif; ?>
         </section>
 
@@ -60,7 +59,7 @@ $overdueCount = count(array_filter($mine, static fn (App\Domain\WorkOrder $wo): 
             <?php if ($available === []): ?>
                 <?= $view->partial('empty', ['iconName' => 'check-circle', 'title' => 'Nenhuma OS disponível', 'text' => 'Quando uma OS for criada, você recebe uma notificação.']) ?>
             <?php else: ?>
-                <?= $view->partial('work_order_list', ['workOrders' => $available, 'now' => $now]) ?>
+                <?= $view->partial('work_order_list', ['workOrders' => $available]) ?>
             <?php endif; ?>
         </section>
     </div>

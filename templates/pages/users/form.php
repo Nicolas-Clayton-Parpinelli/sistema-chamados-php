@@ -3,6 +3,7 @@
 /** @var App\Domain\User|null $editing */
 /** @var list<App\Domain\Company> $companies */
 /** @var bool $protected */
+use App\Domain\Limits;
 use App\Domain\Role;
 
 $isEdit = $editing !== null;
@@ -25,12 +26,12 @@ $role = $view->old('role', $editing?->role->value ?? 'attendant');
         <div class="form-row">
             <div class="field">
                 <label for="name">Nome completo <span class="required" aria-hidden="true">*</span></label>
-                <input class="input" id="name" name="name" required maxlength="120" value="<?= e($view->old('name', $editing->name ?? '')) ?>"<?= $view->fieldAttrs('name') ?>>
+                <input class="input" id="name" name="name" required minlength="<?= Limits::NAME_MIN ?>" maxlength="<?= Limits::NAME_MAX ?>" value="<?= e($view->old('name', $editing->name ?? '')) ?>"<?= $view->fieldAttrs('name') ?>>
                 <?= $view->fieldError('name') ?>
             </div>
             <div class="field">
                 <label for="email">E-mail <span class="required" aria-hidden="true">*</span></label>
-                <input class="input" id="email" name="email" type="email" required maxlength="160" value="<?= e($view->old('email', $editing->email ?? '')) ?>"<?= $view->fieldAttrs('email') ?><?= $protected ? ' readonly' : '' ?>>
+                <input class="input" id="email" name="email" type="email" required maxlength="<?= Limits::EMAIL_MAX ?>" value="<?= e($view->old('email', $editing->email ?? '')) ?>"<?= $view->fieldAttrs('email') ?><?= $protected ? ' readonly' : '' ?>>
                 <?= $view->fieldError('email') ?>
             </div>
         </div>
@@ -65,7 +66,7 @@ $role = $view->old('role', $editing?->role->value ?? 'attendant');
             <div class="form-row">
                 <div class="field">
                     <label for="password"><?= $isEdit ? 'Nova senha (deixe em branco para manter)' : 'Senha' ?><?= $isEdit ? '' : ' <span class="required" aria-hidden="true">*</span>' ?></label>
-                    <input class="input" id="password" name="password" type="password" autocomplete="new-password" minlength="8" aria-describedby="pw-hint"<?= $isEdit ? '' : ' required' ?><?= $view->fieldAttrs('password') ?>>
+                    <input class="input" id="password" name="password" type="password" autocomplete="new-password" minlength="<?= Limits::PASSWORD_MIN ?>" maxlength="<?= Limits::PASSWORD_MAX_BYTES ?>" aria-describedby="pw-hint"<?= $isEdit ? '' : ' required' ?><?= $view->fieldAttrs('password') ?>>
                     <p class="field__hint" id="pw-hint">Mínimo de 8 caracteres, com letras e números.</p>
                     <?= $view->fieldError('password') ?>
                 </div>

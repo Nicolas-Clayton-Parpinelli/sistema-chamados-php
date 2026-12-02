@@ -1,7 +1,7 @@
 <?php
 /** @var App\View\View $view */
 /** @var list<array{role: string, email: string, hint: string}> $demoAccounts */
-/** @var string $demoPassword */
+/** @var string|null $demoPassword */
 $view->share('title', 'Entrar');
 ?>
 <div class="auth">
@@ -45,13 +45,13 @@ $view->share('title', 'Entrar');
                     <h3 id="demo-title">Experimente com uma conta de demonstração</h3>
                     <div class="demo-accounts__grid">
                         <?php foreach ($demoAccounts as $account): ?>
-                            <button class="demo-account" type="button" data-demo-email="<?= e($account['email']) ?>" data-demo-password="<?= e($demoPassword) ?>">
+                            <button class="demo-account" type="button" data-demo-email="<?= e($account['email']) ?>" data-demo-password="<?= e((string) $demoPassword) ?>">
                                 <strong><?= e($account['role']) ?></strong>
                                 <span><?= e($account['hint']) ?></span>
                             </button>
                         <?php endforeach; ?>
                     </div>
-                    <p>Ou digite um dos e-mails (<?= e($demoAccounts[0]['email']) ?>, …) com a senha <code><?= e($demoPassword) ?></code>.</p>
+                    <p>Ou digite um dos e-mails (<?= e($demoAccounts[0]['email']) ?>, …) com a senha <code><?= e((string) $demoPassword) ?></code>.</p>
                 </section>
             <?php endif; ?>
         </div>

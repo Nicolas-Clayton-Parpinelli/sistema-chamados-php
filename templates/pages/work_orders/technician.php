@@ -3,7 +3,6 @@
 /** @var string $tab */
 /** @var list<App\Domain\WorkOrder> $workOrders */
 /** @var int $availableCount */
-/** @var DateTimeImmutable $now */
 $view->share('title', 'Ordens de serviço');
 ?>
 <div class="page-header">
@@ -34,7 +33,7 @@ $view->share('title', 'Ordens de serviço');
                             <span class="code"><?= e($wo->code()) ?></span>
                             <span><?= icon('building') ?><?= e($wo->companyName) ?></span>
                             <?php if ($wo->address !== null): ?><span><?= icon('map-pin') ?><?= e($wo->address) ?></span><?php endif; ?>
-                            <span class="<?= $wo->isOverdue($now) ? 'text-danger' : '' ?>"><?= icon('clock') ?>prazo <?= e(relative_time($wo->deadlineAt, $now)) ?></span>
+                            <span class="<?= $wo->isOverdue($view->now()) ? 'text-danger' : '' ?>"><?= icon('clock') ?>prazo <?= e(relative_time($wo->deadlineAt, $view->now())) ?></span>
                         </div>
                     </div>
                     <div class="list__aside">
@@ -48,6 +47,6 @@ $view->share('title', 'Ordens de serviço');
             <?php endforeach; ?>
         </ul>
     <?php else: ?>
-        <?= $view->partial('work_order_list', ['workOrders' => $workOrders, 'now' => $now]) ?>
+        <?= $view->partial('work_order_list', ['workOrders' => $workOrders]) ?>
     <?php endif; ?>
 </section>

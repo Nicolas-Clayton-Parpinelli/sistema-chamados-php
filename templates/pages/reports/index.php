@@ -7,7 +7,7 @@
 /** @var array<string, int> $byPriority */
 /** @var array<string, int> $byCategory */
 /** @var list<array{day: string, created: int, resolved: int}> $daily */
-/** @var list<array{id: int, name: string, assignments: int, completed: int, active: int, avg_hours: ?float, on_time_rate: ?float}> $technicians */
+/** @var list<array{id: int, name: string, assignments: int, completed: int, active: int, left: int, avg_hours: ?float, on_time_rate: ?float}> $technicians */
 /** @var list<array{id: int, name: string, assumed: int, avg_response_minutes: ?float}> $attendants */
 /** @var list<array{id: int, name: string, total: int, active: int}> $companies */
 use App\Domain\Category;
@@ -73,7 +73,7 @@ $toItems = static function (array $counts, callable $label, callable $tone): arr
         <table class="table">
             <caption class="sr-only">Ordens de serviço por técnico no período</caption>
             <thead>
-                <tr><th scope="col">Técnico</th><th scope="col" class="num">Participações</th><th scope="col" class="num">Concluídas</th><th scope="col" class="num">Em andamento</th><th scope="col" class="num">Tempo médio</th><th scope="col">No prazo</th></tr>
+                <tr><th scope="col">Técnico</th><th scope="col" class="num">Participações</th><th scope="col" class="num">Concluídas</th><th scope="col" class="num">Em andamento</th><th scope="col" class="num">Saídas</th><th scope="col" class="num">Tempo médio</th><th scope="col">No prazo</th></tr>
             </thead>
             <tbody>
                 <?php foreach ($technicians as $row): ?>
@@ -82,6 +82,7 @@ $toItems = static function (array $counts, callable $label, callable $tone): arr
                         <td class="num"><?= e($row['assignments']) ?></td>
                         <td class="num"><?= e($row['completed']) ?></td>
                         <td class="num"><?= e($row['active']) ?></td>
+                        <td class="num"><?= e($row['left']) ?></td>
                         <td class="num"><?= e(format_hours($row['avg_hours'])) ?></td>
                         <td>
                             <?php if ($row['on_time_rate'] === null): ?><span class="muted">—</span>

@@ -1,23 +1,11 @@
 <?php
 /** @var App\View\View $view */
-/** @var list<array<string, mixed>> $logs */
+/** @var list<array{id: int, action: App\Domain\AuditAction, details: ?string, ip: ?string, user_name: ?string, created_at: string}> $logs */
 /** @var App\Support\Paginator $paginator */
-/** @var list<string> $actions */
-/** @var string $action */
+/** @var list<App\Domain\AuditAction> $actions */
+/** @var App\Domain\AuditAction|null $action */
 /** @var array<string, mixed> $query */
 $view->share('title', 'Auditoria');
-$labels = [
-    'login.success' => 'Login', 'login.failed' => 'Login recusado', 'login.blocked' => 'Login bloqueado', 'logout' => 'Logout',
-    'user.created' => 'Usuário criado', 'user.updated' => 'Usuário alterado', 'user.activated' => 'Usuário reativado',
-    'user.deactivated' => 'Usuário desativado', 'user.password_reset' => 'Senha redefinida', 'user.password_changed' => 'Senha alterada',
-    'company.created' => 'Empresa criada', 'company.updated' => 'Empresa alterada', 'company.activated' => 'Empresa reativada',
-    'company.deactivated' => 'Empresa desativada',
-];
-$tone = static fn (string $a): string => match (true) {
-    str_contains($a, 'failed'), str_contains($a, 'blocked'), str_contains($a, 'deactivated') => 'danger',
-    str_starts_with($a, 'login'), $a === 'logout' => 'info',
-    default => 'neutral',
-};
 ?>
 <div class="page-header">
     <div>
@@ -32,7 +20,7 @@ $tone = static fn (string $a): string => match (true) {
         <select class="input" id="action" name="action">
             <option value="">Todos os eventos</option>
             <?php foreach ($actions as $item): ?>
-                <option value="<?= e($item) ?>"<?= $action === $item ? ' selected' : '' ?>><?= e($labels[$item] ?? $item) ?></option>
+                <option value="<?= e($item->value) ?>"<?= $action === $item ? ' selected' : '' ?>><?= e($item->label()) ?></option>
             <?php endforeach; ?>
         </select>
         <button class="btn" type="submit"><?= icon('filter') ?> Filtrar</button>
@@ -48,10 +36,10 @@ $tone = static fn (string $a): string => match (true) {
                         $when = new DateTimeImmutable((string) $log['created_at']); ?>
                         <tr>
                             <td class="nowrap"><?= e(format_datetime($when, 'd/m/Y H:i:s')) ?></td>
-                            <td><span class="badge badge--<?= e($tone((string) $log['action'])) ?>"><?= e($labels[(string) $log['action']] ?? $log['action']) ?></span></td>
+                            <td><span class="badge badge--<?= e($log['action']->tone()) ?>"><?= e($log['action']->label()) ?></span></td>
                             <td><?= isset($log['user_name']) ? e($log['user_name']) : '<span class="muted">—</span>' ?></td>
                             <td class="hide-sm text-sm"><?= e($log['details'] ?? '') ?></td>
-                            <td class="hide-sm code"><?= e($log['ip_address'] ?? '') ?></td>
+                            <td class="hide-sm code"><?= e($log['ip'] ?? '') ?></td>
                         </tr>
                     <?php endforeach; ?>
                 </tbody>

@@ -1,6 +1,6 @@
 <?php
 /** @var App\View\View $view */
-/** @var list<array<string, mixed>> $users */
+/** @var list<App\Domain\User> $users */
 /** @var App\Support\Paginator $paginator */
 /** @var array{search: string, role: string, status: string} $filters */
 /** @var array<string, mixed> $query */
@@ -54,22 +54,22 @@ $me = $view->user;
                 </thead>
                 <tbody>
                     <?php foreach ($users as $row):
-                        $role = Role::from((string) $row['role']);
-                        $active = (bool) $row['is_active'];
-                        $lastLogin = isset($row['last_login_at']) ? new DateTimeImmutable((string) $row['last_login_at']) : null; ?>
+                        $role = $row->role;
+                        $active = $row->isActive;
+                        $lastLogin = $row->lastLoginAt; ?>
                         <tr>
                             <td>
-                                <span class="table__title"><?= e($row['name']) ?></span>
-                                <span class="table__sub"><?= e($row['email']) ?></span>
+                                <span class="table__title"><?= e($row->name) ?></span>
+                                <span class="table__sub"><?= e($row->email) ?></span>
                             </td>
                             <td><span class="badge badge--plain badge--<?= $role->isStaff() ? 'primary' : ($role === Role::Technician ? 'violet' : 'neutral') ?>"><?= e($role->label()) ?></span></td>
-                            <td class="hide-sm"><?= isset($row['company_name']) ? e($row['company_name']) : '<span class="muted">Equipe interna</span>' ?></td>
-                            <td class="hide-sm nowrap"><?= $lastLogin !== null ? e(relative_time($lastLogin)) : '<span class="muted">Nunca</span>' ?></td>
+                            <td class="hide-sm"><?= $row->companyName !== null ? e($row->companyName) : '<span class="muted">Equipe interna</span>' ?></td>
+                            <td class="hide-sm nowrap"><?= $lastLogin !== null ? e(relative_time($lastLogin, $view->now())) : '<span class="muted">Nunca</span>' ?></td>
                             <td><span class="badge badge--<?= $active ? 'success' : 'neutral' ?>"><?= $active ? 'Ativo' : 'Inativo' ?></span></td>
                             <td class="num nowrap">
-                                <a class="btn btn--sm btn--ghost" href="/users/<?= e($row['id']) ?>/edit"><?= icon('edit') ?> Editar</a>
-                                <?php if ((int) $row['id'] !== $me?->id): ?>
-                                    <form class="inline-form" method="post" action="/users/<?= e($row['id']) ?>/toggle"<?= $active ? ' data-confirm="Desativar este usuário? Ele não conseguirá mais entrar."' : '' ?>>
+                                <a class="btn btn--sm btn--ghost" href="/users/<?= e($row->id) ?>/edit"><?= icon('edit') ?> Editar</a>
+                                <?php if ($row->id !== $me?->id): ?>
+                                    <form class="inline-form" method="post" action="/users/<?= e($row->id) ?>/toggle"<?= $active ? ' data-confirm="Desativar este usuário? Ele não conseguirá mais entrar."' : '' ?>>
                                         <?= $view->csrfField() ?>
                                         <input type="hidden" name="active" value="<?= $active ? '0' : '1' ?>">
                                         <button class="btn btn--sm <?= $active ? 'btn--danger' : '' ?>" type="submit"><?= $active ? 'Desativar' : 'Reativar' ?></button>

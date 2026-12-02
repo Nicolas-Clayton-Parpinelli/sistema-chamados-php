@@ -3,6 +3,7 @@
 /** @var App\Domain\Ticket|null $ticket */
 /** @var list<App\Domain\Company> $companies */
 use App\Domain\Category;
+use App\Domain\Limits;
 use App\Domain\Priority;
 
 $editing = $ticket !== null;
@@ -42,7 +43,7 @@ $value = static fn (string $field, string $current): string => $view->old($field
 
             <div class="field">
                 <label for="title">Título <span class="required" aria-hidden="true">*</span></label>
-                <input class="input" id="title" name="title" maxlength="160" required placeholder="Ex.: Impressora do caixa não imprime" value="<?= e($value('title', $ticket->title ?? '')) ?>"<?= $view->fieldAttrs('title') ?>>
+                <input class="input" id="title" name="title" minlength="<?= Limits::TITLE_MIN ?>" maxlength="<?= Limits::TITLE_MAX ?>" required placeholder="Ex.: Impressora do caixa não imprime" value="<?= e($value('title', $ticket->title ?? '')) ?>"<?= $view->fieldAttrs('title') ?>>
                 <?= $view->fieldError('title') ?>
             </div>
 
@@ -73,13 +74,13 @@ $value = static fn (string $field, string $current): string => $view->old($field
 
             <div class="field">
                 <label for="description">Descrição <span class="required" aria-hidden="true">*</span></label>
-                <textarea class="input" id="description" name="description" rows="7" maxlength="5000" required placeholder="O que aconteceu? Desde quando? Já tentaram alguma solução? Aparece alguma mensagem de erro?"<?= $view->fieldAttrs('description') ?>><?= e($value('description', $ticket->description ?? '')) ?></textarea>
+                <textarea class="input" id="description" name="description" rows="7" minlength="<?= Limits::DESCRIPTION_MIN ?>" maxlength="<?= Limits::TEXT_MAX ?>" required placeholder="O que aconteceu? Desde quando? Já tentaram alguma solução? Aparece alguma mensagem de erro?"<?= $view->fieldAttrs('description') ?>><?= e($value('description', $ticket->description ?? '')) ?></textarea>
                 <?= $view->fieldError('description') ?>
             </div>
 
             <div class="field">
                 <label for="address">Local do atendimento</label>
-                <input class="input" id="address" name="address" maxlength="255" placeholder="Endereço e setor (ex.: Rua Tiradentes, 88 — recepção)" value="<?= e($value('address', $ticket->address ?? '')) ?>"<?= $view->fieldAttrs('address') ?>>
+                <input class="input" id="address" name="address" maxlength="<?= Limits::ADDRESS_MAX ?>" placeholder="Endereço e setor (ex.: Rua Tiradentes, 88 — recepção)" value="<?= e($value('address', $ticket->address ?? '')) ?>"<?= $view->fieldAttrs('address') ?>>
                 <?= $view->fieldError('address') ?>
             </div>
 
@@ -89,7 +90,7 @@ $value = static fn (string $field, string $current): string => $view->old($field
                     <div class="file-drop">
                         <?= icon('paperclip', 'icon--lg') ?>
                         <label for="attachments">Fotos do problema, prints de erro ou arquivos de log</label>
-                        <input id="attachments" type="file" name="attachments[]" multiple accept=".jpg,.jpeg,.png,.webp,.pdf,.txt,.log,.zip,.docx,.xlsx" data-file-input="attachments-list" aria-describedby="attachments-hint">
+                        <input id="attachments" type="file" name="attachments[]" multiple accept="<?= e(App\Service\AttachmentService::acceptAttribute()) ?>" data-file-input="attachments-list" aria-describedby="attachments-hint">
                         <ul class="file-list" id="attachments-list" aria-live="polite"></ul>
                     </div>
                     <p class="field__hint" id="attachments-hint">Até 10 arquivos de 5 MB: imagens, PDF, TXT, ZIP, DOCX ou XLSX.</p>

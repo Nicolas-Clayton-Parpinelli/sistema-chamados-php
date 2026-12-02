@@ -8,7 +8,6 @@
 /** @var array{created: int, resolved: int, active: int, avg_resolution_hours: ?float, avg_first_response_minutes: ?float, sla_rate: ?float, overdue: int, reopened: int} $summary */
 /** @var list<array{day: string, created: int, resolved: int}> $daily */
 /** @var list<App\Domain\Notification> $notifications */
-/** @var DateTimeImmutable $now */
 $view->share('title', 'Painel');
 $user = $view->user;
 $queueCount = $counts['open'] + $counts['reopened'];
@@ -89,7 +88,7 @@ $queueCount = $counts['open'] + $counts['reopened'];
                         <li class="list__item">
                             <div class="list__main">
                                 <a class="list__title" href="/tickets/<?= e($wo->ticketId) ?>#os"><?= e($wo->ticketTitle) ?></a>
-                                <div class="list__meta"><span class="code"><?= e($wo->code()) ?></span><span class="text-danger">venceu <?= e(relative_time($wo->deadlineAt, $now)) ?></span></div>
+                                <div class="list__meta"><span class="code"><?= e($wo->code()) ?></span><span class="text-danger">venceu <?= e(relative_time($wo->deadlineAt, $view->now())) ?></span></div>
                             </div>
                         </li>
                     <?php endforeach; ?>
@@ -107,7 +106,7 @@ $queueCount = $counts['open'] + $counts['reopened'];
                         <li class="list__item">
                             <div class="list__main">
                                 <a class="list__title" href="/tickets/<?= e($wo->ticketId) ?>#os"><?= e($wo->ticketTitle) ?></a>
-                                <div class="list__meta"><span class="code"><?= e($wo->code()) ?></span><span>criada <?= e(relative_time($wo->createdAt, $now)) ?></span></div>
+                                <div class="list__meta"><span class="code"><?= e($wo->code()) ?></span><span>criada <?= e(relative_time($wo->createdAt, $view->now())) ?></span></div>
                             </div>
                             <?= $view->partial('priority', ['priority' => $wo->priority]) ?>
                         </li>

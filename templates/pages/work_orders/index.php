@@ -4,7 +4,6 @@
 /** @var App\Support\Paginator $paginator */
 /** @var array{status: string, search: string} $filters */
 /** @var array<string, mixed> $query */
-/** @var DateTimeImmutable $now */
 $view->share('title', 'Ordens de serviço');
 $tabs = ['active' => 'Em aberto', 'available' => 'Sem técnico', 'overdue' => 'Atrasadas', 'completed' => 'Concluídas', 'cancelled' => 'Canceladas', 'all' => 'Todas'];
 ?>
@@ -30,7 +29,7 @@ $tabs = ['active' => 'Em aberto', 'available' => 'Sem técnico', 'overdue' => 'A
     <?php if ($workOrders === []): ?>
         <?= $view->partial('empty', ['iconName' => 'clipboard', 'title' => 'Nenhuma ordem de serviço aqui', 'text' => 'As OS aparecem quando um atendente encaminha um chamado para a equipe técnica.']) ?>
     <?php else: ?>
-        <?= $view->partial('work_order_list', ['workOrders' => $workOrders, 'now' => $now]) ?>
+        <?= $view->partial('work_order_list', ['workOrders' => $workOrders]) ?>
     <?php endif; ?>
     <?= $view->partial('pagination', ['paginator' => $paginator, 'path' => '/work-orders', 'query' => $query]) ?>
 </section>
