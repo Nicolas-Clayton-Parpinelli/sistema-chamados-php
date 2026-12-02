@@ -6,34 +6,41 @@ namespace App\Repository;
 
 use App\Database\Database;
 use App\Domain\Notification;
+use App\Domain\NotificationType;
+use App\Support\Clock;
 
 final class NotificationRepository
 {
-    public function __construct(private readonly Database $db)
-    {
+    public function __construct(
+        private readonly Database $db,
+        private readonly Clock $clock,
+    ) {
     }
 
     /**
+     * Grava a mesma notificação para vários usuários num único INSERT.
+     *
      * @param list<int> $userIds
      */
-    public function createMany(array $userIds, ?int $ticketId, string $type, string $message): void
+    public function createMany(array $userIds, ?int $ticketId, NotificationType $type, string $message): void
     {
-        foreach (array_unique($userIds) as $userId) {
-            $this->db->execute(
-                'INSERT INTO notifications (user_id, ticket_id, type, message) VALUES (?, ?, ?, ?)',
-                [$userId, $ticketId, $type, $message],
-            );
+        if ($userIds === []) {
+            return;
         }
+        $this->db->execute(
+            'INSERT INTO notifications (user_id, ticket_id, type, message, created_at)
+             SELECT DISTINCT unnest(?::bigint[]), ?::bigint, ?, ?, ?::timestamptz',
+            [Database::intArray($userIds), $ticketId, $type->value, $message, $this->clock->sql()],
+        );
     }
 
     /**
      * @return list<Notification>
      */
-    public function forUser(int $userId, int $limit, int $offset = 0, bool $unreadOnly = false): array
+    public function forUser(int $userId, int $limit, int $offset = 0): array
     {
-        $filter = $unreadOnly ? 'AND read_at IS NULL' : '';
         $rows = $this->db->fetchAll(
-            "SELECT * FROM notifications WHERE user_id = ? {$filter} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?",
+            'SELECT * FROM notifications WHERE user_id = ? ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?',
             [$userId, $limit, $offset],
         );
 
@@ -60,14 +67,17 @@ final class NotificationRepository
     public function markRead(int $id, int $userId): void
     {
         $this->db->execute(
-            'UPDATE notifications SET read_at = now() WHERE id = ? AND user_id = ? AND read_at IS NULL',
-            [$id, $userId],
+            'UPDATE notifications SET read_at = ? WHERE id = ? AND user_id = ? AND read_at IS NULL',
+            [$this->clock->sql(), $id, $userId],
         );
     }
 
     public function markAllRead(int $userId): int
     {
-        return $this->db->execute('UPDATE notifications SET read_at = now() WHERE user_id = ? AND read_at IS NULL', [$userId]);
+        return $this->db->execute(
+            'UPDATE notifications SET read_at = ? WHERE user_id = ? AND read_at IS NULL',
+            [$this->clock->sql(), $userId],
+        );
     }
 
     public function deleteReadOlderThan(string $threshold): int

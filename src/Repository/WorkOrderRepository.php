@@ -5,10 +5,16 @@ declare(strict_types=1);
 namespace App\Repository;
 
 use App\Database\Database;
+use App\Domain\MemberStatus;
+use App\Domain\Priority;
+use App\Domain\TechnicianRole;
 use App\Domain\WorkOrder;
 use App\Domain\WorkOrderMember;
 use App\Domain\WorkOrderStatus;
+use App\Exception\BusinessRuleException;
 use App\Support\Clock;
+use App\Support\Sql;
+use InvalidArgumentException;
 
 final class WorkOrderRepository
 {
@@ -18,6 +24,8 @@ final class WorkOrderRepository
                             JOIN tickets t ON t.id = w.ticket_id
                             JOIN companies c ON c.id = t.company_id
                             JOIN users u ON u.id = w.created_by';
+
+    private const TRANSITION_COLUMNS = ['accepted_at', 'completed_at', 'cancelled_at', 'cancel_reason', 'escalated_at'];
 
     public function __construct(
         private readonly Database $db,
@@ -32,18 +40,52 @@ final class WorkOrderRepository
             return null;
         }
 
-        return WorkOrder::fromRow($row, $this->team([$id])[$id] ?? []);
+        return WorkOrder::fromRow($row, $this->teams([$id])[$id] ?? []);
+    }
+
+    /** Chamado da OS, lido sem trava (para travar o chamado primeiro e respeitar a ordem de travas). */
+    public function ticketIdOf(int $id): ?int
+    {
+        $ticketId = $this->db->fetchValue('SELECT ticket_id FROM work_orders WHERE id = ?', [$id]);
+
+        return $ticketId === null ? null : (int) $ticketId;
     }
 
     /**
-     * Trava a OS para a transação corrente (SELECT ... FOR UPDATE).
+     * Trava a OS (SELECT ... FOR UPDATE) e devolve a situação atual.
      * É o que impede dois técnicos de aceitarem a mesma OS ao mesmo tempo.
-     *
-     * @return array<string, mixed>|null
      */
-    public function lock(int $id): ?array
+    public function lock(int $id): ?WorkOrderStatus
     {
-        return $this->db->fetchOne('SELECT * FROM work_orders WHERE id = ? FOR UPDATE', [$id]);
+        $status = $this->db->fetchValue('SELECT status FROM work_orders WHERE id = ? FOR UPDATE', [$id]);
+
+        return is_string($status) ? WorkOrderStatus::from($status) : null;
+    }
+
+    /**
+     * Muda a situação da OS respeitando as transições de WorkOrderStatus.
+     *
+     * @param array<string, mixed> $extra
+     */
+    public function transition(int $id, WorkOrderStatus $from, WorkOrderStatus $to, array $extra = []): void
+    {
+        if (!$from->canTransitionTo($to)) {
+            throw new BusinessRuleException("Uma OS \"{$from->label()}\" não pode passar para \"{$to->label()}\".");
+        }
+        $sets = ['status = ?', 'updated_at = ?'];
+        $params = [$to->value, $this->clock->sql()];
+        foreach ($extra as $column => $value) {
+            if (!in_array($column, self::TRANSITION_COLUMNS, true)) {
+                throw new InvalidArgumentException("Coluna não permitida: {$column}");
+            }
+            $sets[] = "{$column} = ?";
+            $params[] = $value;
+        }
+        array_push($params, $id, $from->value);
+
+        if ($this->db->execute('UPDATE work_orders SET ' . implode(', ', $sets) . ' WHERE id = ? AND status = ?', $params) === 0) {
+            throw new BusinessRuleException('A OS mudou de situação enquanto você agia. Atualize a página e confira.');
+        }
     }
 
     /**
@@ -51,52 +93,44 @@ final class WorkOrderRepository
      */
     public function forTicket(int $ticketId): array
     {
-        $rows = $this->db->fetchAll(self::SELECT . ' WHERE w.ticket_id = ? ORDER BY w.created_at DESC', [$ticketId]);
-
-        return $this->hydrate($rows);
+        return $this->hydrate($this->db->fetchAll(self::SELECT . ' WHERE w.ticket_id = ? ORDER BY w.created_at DESC', [$ticketId]));
     }
 
-    public function activeIdForTicket(int $ticketId): ?int
-    {
-        $id = $this->db->fetchValue(
-            "SELECT id FROM work_orders WHERE ticket_id = ? AND status IN ('available', 'in_progress')",
-            [$ticketId],
-        );
-
-        return $id === null ? null : (int) $id;
-    }
 
     /**
      * @return list<WorkOrder>
      */
     public function available(int $limit = 50): array
     {
-        $rows = $this->db->fetchAll(
-            self::SELECT . " WHERE w.status = 'available'
-             ORDER BY CASE w.priority WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END, w.deadline_at
-             LIMIT ?",
-            [$limit],
-        );
+        return $this->hydrate($this->db->fetchAll(
+            self::SELECT . ' WHERE w.status = ? ORDER BY w.priority_rank, w.deadline_at LIMIT ?',
+            [WorkOrderStatus::Available->value, $limit],
+        ));
+    }
 
-        return $this->hydrate($rows);
+    public function countAvailable(): int
+    {
+        return $this->db->fetchInt('SELECT COUNT(*) FROM work_orders WHERE status = ?', [WorkOrderStatus::Available->value]);
     }
 
     /**
+     * OS de que o técnico participa (ou participou, quando $activeOnly = false).
+     *
      * @return list<WorkOrder>
      */
     public function forTechnician(int $technicianId, bool $activeOnly, int $limit = 50): array
     {
-        $statusFilter = $activeOnly ? "AND w.status IN ('available', 'in_progress')" : '';
-        $rows = $this->db->fetchAll(
-            self::SELECT . " WHERE EXISTS (SELECT 1 FROM work_order_technicians m
-                                           WHERE m.work_order_id = w.id AND m.technician_id = ?)
-             {$statusFilter}
-             ORDER BY CASE WHEN w.status IN ('available', 'in_progress') THEN 0 ELSE 1 END, w.deadline_at
-             LIMIT ?",
-            [$technicianId, $limit],
-        );
+        $statusFilter = $activeOnly
+            ? 'AND w.status IN (' . Sql::in(WorkOrderStatus::activeCases()) . ') AND m.status <> ' . Sql::in([MemberStatus::Left])
+            : '';
 
-        return $this->hydrate($rows);
+        return $this->hydrate($this->db->fetchAll(
+            self::SELECT . " JOIN work_order_technicians m ON m.work_order_id = w.id AND m.technician_id = ?
+             WHERE TRUE {$statusFilter}
+             ORDER BY w.status IN (" . Sql::in(WorkOrderStatus::activeCases()) . ') DESC, w.deadline_at
+             LIMIT ?',
+            [$technicianId, $limit],
+        ));
     }
 
     /**
@@ -106,16 +140,14 @@ final class WorkOrderRepository
     public function list(array $filters, int $limit, int $offset): array
     {
         [$where, $params] = $this->filters($filters);
-        $params[] = $limit;
-        $params[] = $offset;
-        $rows = $this->db->fetchAll(
-            self::SELECT . " WHERE {$where}
-             ORDER BY CASE WHEN w.status IN ('available', 'in_progress') THEN 0 ELSE 1 END, w.deadline_at
-             LIMIT ? OFFSET ?",
-            $params,
-        );
+        array_push($params, $limit, $offset);
 
-        return $this->hydrate($rows);
+        return $this->hydrate($this->db->fetchAll(
+            self::SELECT . " WHERE {$where}
+             ORDER BY w.status IN (" . Sql::in(WorkOrderStatus::activeCases()) . ') DESC, w.deadline_at
+             LIMIT ? OFFSET ?',
+            $params,
+        ));
     }
 
     /**
@@ -132,128 +164,153 @@ final class WorkOrderRepository
         );
     }
 
-    /**
-     * @param array{ticket_id: int, created_by: int, priority: string, deadline_at: string, notes: ?string} $data
-     */
-    public function create(array $data): int
+    public function create(int $ticketId, int $createdBy, Priority $priority, string $deadlineAt, ?string $notes): int
     {
+        $now = $this->clock->sql();
+
         return $this->db->insert(
-            'INSERT INTO work_orders (ticket_id, created_by, priority, deadline_at, notes, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-            [$data['ticket_id'], $data['created_by'], $data['priority'], $data['deadline_at'], $data['notes'], $this->clock->sql(), $this->clock->sql()],
+            'INSERT INTO work_orders (ticket_id, created_by, priority, deadline_at, notes, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?)',
+            [$ticketId, $createdBy, $priority->value, $deadlineAt, $notes, $now, $now],
         );
     }
 
     /**
-     * @param array<string, mixed> $extra
+     * Prioridade mudou antes de algum técnico aceitar: a OS acompanha, com novo prazo.
      */
-    public function changeStatus(int $id, WorkOrderStatus $status, array $extra = []): void
-    {
-        $allowed = ['accepted_at', 'completed_at', 'cancelled_at', 'cancel_reason'];
-        $sets = ['status = ?', 'updated_at = now()'];
-        $params = [$status->value];
-        foreach ($extra as $column => $value) {
-            if (!in_array($column, $allowed, true)) {
-                throw new \InvalidArgumentException("Coluna não permitida: {$column}");
-            }
-            $sets[] = "{$column} = ?";
-            $params[] = $value;
-        }
-        $params[] = $id;
-        $this->db->execute('UPDATE work_orders SET ' . implode(', ', $sets) . ' WHERE id = ?', $params);
-    }
-
-    public function addMember(int $workOrderId, int $technicianId, string $role, string $joinedAt): void
+    public function reprioritize(int $id, Priority $priority, string $deadlineAt): void
     {
         $this->db->execute(
-            'INSERT INTO work_order_technicians (work_order_id, technician_id, role, joined_at) VALUES (?, ?, ?, ?)',
-            [$workOrderId, $technicianId, $role, $joinedAt],
+            'UPDATE work_orders SET priority = ?, deadline_at = ?, updated_at = ? WHERE id = ? AND status = ?',
+            [$priority->value, $deadlineAt, $this->clock->sql(), $id, WorkOrderStatus::Available->value],
         );
     }
 
-    public function removeMember(int $workOrderId, int $technicianId): void
+    public function createdAt(int $id): ?string
     {
-        $this->db->execute(
-            'DELETE FROM work_order_technicians WHERE work_order_id = ? AND technician_id = ?',
-            [$workOrderId, $technicianId],
-        );
+        $value = $this->db->fetchValue('SELECT created_at FROM work_orders WHERE id = ?', [$id]);
+
+        return is_string($value) ? $value : null;
     }
 
-    public function completeMember(int $workOrderId, int $technicianId, ?string $notes, string $completedAt): void
+    public function addMember(int $workOrderId, int $technicianId, TechnicianRole $role): void
     {
+        // Quem saiu e volta reaproveita a mesma linha (a chave é OS + técnico).
         $this->db->execute(
-            "UPDATE work_order_technicians SET status = 'completed', notes = ?, completed_at = ?
-             WHERE work_order_id = ? AND technician_id = ?",
-            [$notes, $completedAt, $workOrderId, $technicianId],
+            'INSERT INTO work_order_technicians (work_order_id, technician_id, role, status, joined_at)
+             VALUES (?, ?, ?, ?, ?)
+             ON CONFLICT (work_order_id, technician_id) DO UPDATE
+                SET role = EXCLUDED.role, status = EXCLUDED.status, joined_at = EXCLUDED.joined_at,
+                    left_at = NULL, leave_reason = NULL, notes = NULL, completed_at = NULL',
+            [$workOrderId, $technicianId, $role->value, MemberStatus::Working->value, $this->clock->sql()],
         );
     }
 
     /**
-     * Promove o técnico de apoio mais antigo a principal. Devolve o id promovido ou null.
+     * Registra a saída do técnico. A linha fica no histórico com o motivo.
+     */
+    public function markLeft(int $workOrderId, int $technicianId, string $reason): void
+    {
+        $this->db->execute(
+            "UPDATE work_order_technicians SET status = ?, role = 'support', left_at = ?, leave_reason = ?
+             WHERE work_order_id = ? AND technician_id = ? AND status = ?",
+            [MemberStatus::Left->value, $this->clock->sql(), $reason, $workOrderId, $technicianId, MemberStatus::Working->value],
+        );
+    }
+
+    public function completeMember(int $workOrderId, int $technicianId, string $notes): void
+    {
+        $this->db->execute(
+            'UPDATE work_order_technicians SET status = ?, notes = ?, completed_at = ?
+             WHERE work_order_id = ? AND technician_id = ? AND status = ?',
+            [MemberStatus::Completed->value, $notes, $this->clock->sql(), $workOrderId, $technicianId, MemberStatus::Working->value],
+        );
+    }
+
+    /**
+     * Promove o técnico de apoio mais antigo (ainda na OS) a principal. Devolve o id promovido ou null.
      */
     public function promoteOldestSupport(int $workOrderId): ?int
     {
         $id = $this->db->fetchValue(
-            "UPDATE work_order_technicians SET role = 'primary'
+            'UPDATE work_order_technicians SET role = ?
              WHERE work_order_id = ? AND technician_id = (
                  SELECT technician_id FROM work_order_technicians
-                 WHERE work_order_id = ? AND role = 'support'
+                 WHERE work_order_id = ? AND role = ? AND status <> ?
                  ORDER BY joined_at, technician_id LIMIT 1
              )
-             RETURNING technician_id",
-            [$workOrderId, $workOrderId],
+             RETURNING technician_id',
+            [TechnicianRole::Primary->value, $workOrderId, $workOrderId, TechnicianRole::Support->value, MemberStatus::Left->value],
         );
 
         return $id === null ? null : (int) $id;
     }
 
     /**
+     * Progresso da equipe atual (quem saiu não conta).
+     *
      * @return array{total: int, completed: int}
      */
     public function memberProgress(int $workOrderId): array
     {
         $row = $this->db->fetchOne(
-            "SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE status = 'completed') AS completed
-             FROM work_order_technicians WHERE work_order_id = ?",
-            [$workOrderId],
+            'SELECT COUNT(*) FILTER (WHERE status <> ?) AS total, COUNT(*) FILTER (WHERE status = ?) AS completed
+             FROM work_order_technicians WHERE work_order_id = ?',
+            [MemberStatus::Left->value, MemberStatus::Completed->value, $workOrderId],
         ) ?? [];
 
         return ['total' => (int) ($row['total'] ?? 0), 'completed' => (int) ($row['completed'] ?? 0)];
     }
 
     /**
+     * Técnicos que estão na equipe agora (para avisos).
+     *
      * @return list<int>
      */
-    public function memberIds(int $workOrderId): array
+    public function currentMemberIds(int $workOrderId): array
     {
-        $rows = $this->db->fetchAll('SELECT technician_id FROM work_order_technicians WHERE work_order_id = ?', [$workOrderId]);
+        $rows = $this->db->fetchAll(
+            'SELECT technician_id FROM work_order_technicians WHERE work_order_id = ? AND status <> ?',
+            [$workOrderId, MemberStatus::Left->value],
+        );
 
         return array_map(static fn (array $r): int => (int) $r['technician_id'], $rows);
     }
 
     /**
-     * OS disponíveis há mais de X minutos que ainda não foram escalonadas.
-     *
-     * @return list<array<string, mixed>>
+     * Texto de solução do chamado: o relatório de cada técnico, na ordem em que concluíram.
      */
-    public function unclaimedSince(string $threshold): array
+    public function completionSummary(int $workOrderId): ?string
     {
-        return $this->db->fetchAll(
-            "SELECT w.id, w.ticket_id FROM work_orders w
-             WHERE w.status = 'available' AND w.escalated_at IS NULL AND w.created_at < ?",
-            [$threshold],
+        $summary = $this->db->fetchValue(
+            "SELECT string_agg(u.name || ': ' || m.notes, E'\\n' ORDER BY m.completed_at)
+             FROM work_order_technicians m JOIN users u ON u.id = m.technician_id
+             WHERE m.work_order_id = ? AND m.status = ?",
+            [$workOrderId, MemberStatus::Completed->value],
         );
+
+        return is_string($summary) ? $summary : null;
     }
 
     /**
-     * @return list<array<string, mixed>>
+     * Marca o escalonamento só se a OS ainda estiver disponível e sem marca (idempotente mesmo com
+     * duas rotinas rodando juntas). Devolve true se esta chamada fez a marcação.
      */
-    public function overdueNotNotified(string $now): array
+    public function markEscalated(int $id): bool
     {
-        return $this->db->fetchAll(
-            "SELECT w.id, w.ticket_id, t.assigned_to FROM work_orders w JOIN tickets t ON t.id = w.ticket_id
-             WHERE w.status IN ('available', 'in_progress') AND w.deadline_at < ? AND w.overdue_notified_at IS NULL",
-            [$now],
-        );
+        return $this->db->fetchValue(
+            'UPDATE work_orders SET escalated_at = ? WHERE id = ? AND status = ? AND escalated_at IS NULL RETURNING id',
+            [$this->clock->sql(), $id, WorkOrderStatus::Available->value],
+        ) !== null;
+    }
+
+    public function markOverdueNotified(int $id): bool
+    {
+        return $this->db->fetchValue(
+            'UPDATE work_orders SET overdue_notified_at = ?
+             WHERE id = ? AND status IN (' . Sql::in(WorkOrderStatus::activeCases()) . ') AND overdue_notified_at IS NULL RETURNING id',
+            [$this->clock->sql(), $id],
+        ) !== null;
     }
 
     public function resetEscalation(int $id): void
@@ -261,14 +318,48 @@ final class WorkOrderRepository
         $this->db->execute('UPDATE work_orders SET escalated_at = NULL WHERE id = ?', [$id]);
     }
 
-    public function markEscalated(int $id, string $at): void
+    /**
+     * OS disponíveis desde antes de $threshold que ainda não foram escalonadas.
+     *
+     * @return list<array{id: int, ticket_id: int}>
+     */
+    public function unclaimedSince(string $threshold): array
     {
-        $this->db->execute('UPDATE work_orders SET escalated_at = ? WHERE id = ?', [$at, $id]);
+        $rows = $this->db->fetchAll(
+            'SELECT id, ticket_id FROM work_orders WHERE status = ? AND escalated_at IS NULL AND created_at < ?',
+            [WorkOrderStatus::Available->value, $threshold],
+        );
+
+        return array_map(static fn (array $r): array => ['id' => (int) $r['id'], 'ticket_id' => (int) $r['ticket_id']], $rows);
     }
 
-    public function markOverdueNotified(int $id, string $at): void
+    /**
+     * OS com prazo estourado ainda não avisadas, com o atendente e a equipe atual (uma consulta só).
+     *
+     * @return list<array{id: int, ticket_id: int, recipients: list<int>}>
+     */
+    public function overdueNotNotified(): array
     {
-        $this->db->execute('UPDATE work_orders SET overdue_notified_at = ? WHERE id = ?', [$at, $id]);
+        $rows = $this->db->fetchAll(
+            'SELECT w.id, w.ticket_id, t.assigned_to,
+                    COALESCE(json_agg(m.technician_id) FILTER (WHERE m.technician_id IS NOT NULL), \'[]\') AS members
+             FROM work_orders w
+             JOIN tickets t ON t.id = w.ticket_id
+             LEFT JOIN work_order_technicians m ON m.work_order_id = w.id AND m.status <> ?
+             WHERE w.status IN (' . Sql::in(WorkOrderStatus::activeCases()) . ') AND w.deadline_at < ? AND w.overdue_notified_at IS NULL
+             GROUP BY w.id, t.assigned_to',
+            [MemberStatus::Left->value, $this->clock->sql()],
+        );
+
+        return array_map(static function (array $r): array {
+            /** @var list<int> $members */
+            $members = json_decode((string) $r['members'], true) ?: [];
+            if ($r['assigned_to'] !== null) {
+                $members[] = (int) $r['assigned_to'];
+            }
+
+            return ['id' => (int) $r['id'], 'ticket_id' => (int) $r['ticket_id'], 'recipients' => array_values(array_unique(array_map('intval', $members)))];
+        }, $rows);
     }
 
     /**
@@ -277,17 +368,16 @@ final class WorkOrderRepository
      * @param list<int> $ids
      * @return array<int, list<WorkOrderMember>>
      */
-    private function team(array $ids): array
+    private function teams(array $ids): array
     {
         if ($ids === []) {
             return [];
         }
-        $placeholders = implode(',', array_fill(0, count($ids), '?'));
         $rows = $this->db->fetchAll(
             "SELECT m.*, u.name, u.phone FROM work_order_technicians m JOIN users u ON u.id = m.technician_id
-             WHERE m.work_order_id IN ({$placeholders})
-             ORDER BY CASE m.role WHEN 'primary' THEN 0 ELSE 1 END, m.joined_at",
-            $ids,
+             WHERE m.work_order_id = ANY (?::bigint[])
+             ORDER BY m.status = 'left', m.role = 'support', m.joined_at",
+            [Database::intArray($ids)],
         );
         $teams = [];
         foreach ($rows as $row) {
@@ -303,7 +393,7 @@ final class WorkOrderRepository
      */
     private function hydrate(array $rows): array
     {
-        $teams = $this->team(array_map(static fn (array $r): int => (int) $r['id'], $rows));
+        $teams = $this->teams(array_map(static fn (array $r): int => (int) $r['id'], $rows));
 
         return array_map(static fn (array $r): WorkOrder => WorkOrder::fromRow($r, $teams[(int) $r['id']] ?? []), $rows);
     }
@@ -318,9 +408,9 @@ final class WorkOrderRepository
         $params = [];
         $status = $filters['status'] ?? '';
         if ($status === 'active') {
-            $where[] = "w.status IN ('available', 'in_progress')";
+            $where[] = 'w.status IN (' . Sql::in(WorkOrderStatus::activeCases()) . ')';
         } elseif ($status === 'overdue') {
-            $where[] = "w.status IN ('available', 'in_progress') AND w.deadline_at < ?";
+            $where[] = 'w.status IN (' . Sql::in(WorkOrderStatus::activeCases()) . ') AND w.deadline_at < ?';
             $params[] = $this->clock->sql();
         } elseif (WorkOrderStatus::tryFrom($status) !== null) {
             $where[] = 'w.status = ?';
@@ -330,8 +420,7 @@ final class WorkOrderRepository
         if ($search !== '') {
             $where[] = '(t.title ILIKE ? OR c.name ILIKE ?)';
             $term = '%' . like_escape($search) . '%';
-            $params[] = $term;
-            $params[] = $term;
+            array_push($params, $term, $term);
         }
 
         return [implode(' AND ', $where), $params];

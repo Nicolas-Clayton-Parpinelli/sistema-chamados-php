@@ -6,18 +6,21 @@ namespace App\Repository;
 
 use App\Database\Database;
 use App\Domain\Comment;
+use App\Support\Clock;
 
 final class CommentRepository
 {
-    public function __construct(private readonly Database $db)
-    {
+    public function __construct(
+        private readonly Database $db,
+        private readonly Clock $clock,
+    ) {
     }
 
     public function create(int $ticketId, int $userId, string $body, bool $internal): int
     {
         return $this->db->insert(
-            'INSERT INTO ticket_comments (ticket_id, user_id, body, is_internal) VALUES (?, ?, ?, ?)',
-            [$ticketId, $userId, $body, $internal],
+            'INSERT INTO ticket_comments (ticket_id, user_id, body, is_internal, created_at) VALUES (?, ?, ?, ?, ?)',
+            [$ticketId, $userId, $body, $internal, $this->clock->sql()],
         );
     }
 

@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace App\Database;
 
+use App\Domain\NotificationType;
+use App\Domain\TicketEventType;
+use App\Domain\TicketStatus;
 use App\Support\Clock;
 use DateTimeImmutable;
 
@@ -26,7 +29,7 @@ final class DemoSeeder
 
     private const TABLES = [
         'notifications', 'ticket_events', 'attachments', 'ticket_comments', 'work_order_technicians',
-        'work_orders', 'tickets', 'users', 'companies', 'audit_logs', 'login_throttle',
+        'work_orders', 'tickets', 'sessions', 'users', 'companies', 'audit_logs', 'login_throttle',
     ];
 
     private DateTimeImmutable $now;
@@ -106,11 +109,11 @@ final class DemoSeeder
         $t = $this->ticket('padaria', 'fernanda', 'Impressora fiscal não imprime o cupom', "Desde a abertura da loja a impressora fiscal do caixa 2 acende, mas não imprime o cupom. O sistema mostra 'erro de comunicação'. Já reiniciamos a impressora e o computador.", 'printer', 'high', '20 minutes');
         $this->comment($t, 'fernanda', 'O caixa 1 está funcionando normalmente, só o caixa 2 está com problema.', false, '15 minutes');
         $this->attachment($t, 'fernanda', 'erro-impressora.txt', "[08:02:11] ECF: falha ao abrir porta COM3\n[08:02:12] ECF: tentativa 2/3\n[08:02:14] ECF: timeout de comunicação\n", '18 minutes');
-        $this->notify(['admin', 'rafael', 'juliana'], $t, 'ticket_created', 'Novo chamado CH-%05d de Padaria Pão Dourado Ltda: Impressora fiscal não imprime o cupom', '20 minutes');
+        $this->notify(['admin', 'rafael', 'juliana'], $t, NotificationType::TicketCreated, 'Novo chamado CH-%05d de Padaria Pão Dourado Ltda: Impressora fiscal não imprime o cupom', '20 minutes');
 
         // 2) Aberto há 2 horas.
         $t = $this->ticket('clinica', 'paulo', 'Computador da recepção reinicia sozinho', 'O computador da recepção reinicia sem aviso várias vezes ao dia, principalmente quando abrimos a agenda de pacientes. Às vezes aparece uma tela azul antes.', 'computer', 'medium', '2 hours');
-        $this->notify(['admin', 'rafael', 'juliana'], $t, 'ticket_created', 'Novo chamado CH-%05d de Clínica Vida Plena: Computador da recepção reinicia sozinho', '2 hours');
+        $this->notify(['admin', 'rafael', 'juliana'], $t, NotificationType::TicketCreated, 'Novo chamado CH-%05d de Clínica Vida Plena: Computador da recepção reinicia sozinho', '2 hours');
 
         // 3) Em triagem com o atendente.
         $t = $this->ticket('contabil', 'luciana', 'Wi-Fi do escritório caindo toda hora', 'A rede sem fio cai várias vezes por hora e todos os computadores perdem o acesso ao sistema contábil na nuvem. O roteador foi trocado de lugar na semana passada.', 'network', 'high', '1 hour');
@@ -152,14 +155,14 @@ final class DemoSeeder
         $wo = $this->workOrder($t, 'rafael', 'high', '3 days');
         $this->accept($wo, $t, 'bruno', '3 days');
         $this->completeWorkOrder($wo, $t, ['bruno' => 'Fonte queimada substituída por uma nova de 500 W. Computador ligando e testado.'], '2 days', onTime: true);
-        $this->event($t, 'paulo', 'REOPENED', 'Chamado reaberto pelo cliente: o computador voltou a desligar sozinho hoje de manhã.', 'resolved', 'reopened', null, '3 hours');
+        $this->event($t, 'paulo', TicketEventType::Reopened, 'Chamado reaberto pelo cliente: o computador voltou a desligar sozinho hoje de manhã.', TicketStatus::Resolved, TicketStatus::Reopened, null, '3 hours');
         $this->comment($t, 'paulo', 'Chamado reaberto: o computador voltou a desligar sozinho hoje de manhã, depois de uns 10 minutos ligado.', false, '3 hours');
         $this->db->execute("UPDATE tickets SET status = 'reopened', resolved_at = NULL, reopen_count = 1, updated_at = ? WHERE id = ?", [$this->ago('3 hours'), $t]);
-        $this->notify(['rafael'], $t, 'ticket_reopened', 'O chamado CH-%05d foi reaberto pelo cliente.', '3 hours');
+        $this->notify(['rafael'], $t, NotificationType::TicketReopened, 'O chamado CH-%05d foi reaberto pelo cliente.', '3 hours');
 
         // 9) Cancelado pelo cliente.
         $t = $this->ticket('contabil', 'luciana', 'Instalar impressora nova na recepção', 'Compramos uma impressora multifuncional para a recepção e precisamos instalar em rede.', 'printer', 'low', '6 days');
-        $this->event($t, 'luciana', 'CANCELLED', 'Chamado cancelado: o fornecedor da impressora fez a instalação junto com a entrega.', 'open', 'cancelled', null, '5 days');
+        $this->event($t, 'luciana', TicketEventType::Cancelled, 'Chamado cancelado: o fornecedor da impressora fez a instalação junto com a entrega.', TicketStatus::Open, TicketStatus::Cancelled, null, '5 days');
         $this->db->execute(
             "UPDATE tickets SET status = 'cancelled', cancelled_at = ?, cancel_reason = ? WHERE id = ?",
             [$this->ago('5 days'), 'O fornecedor da impressora fez a instalação junto com a entrega.', $t],
@@ -242,8 +245,8 @@ final class DemoSeeder
         }
 
         // Notificações recentes para cada perfil de demonstração.
-        $this->notify(['carlos'], null, 'work_order_overdue', 'Há uma OS sua com prazo estourado. Confira em "Minhas OS".', '1 day', read: false);
-        $this->notify(['fernanda'], null, 'ticket_resolved', 'Um chamado seu foi resolvido. Confira e confirme o encerramento.', '20 hours', read: false);
+        $this->notify(['carlos'], null, NotificationType::WorkOrderOverdue, 'Há uma OS sua com prazo estourado. Confira em "Minhas OS".', '1 day', read: false);
+        $this->notify(['fernanda'], null, NotificationType::TicketResolved, 'Um chamado seu foi resolvido. Confira e confirme o encerramento.', '20 hours', read: false);
     }
 
     // ---- Construtores do cenário ----------------------------------------
@@ -256,7 +259,7 @@ final class DemoSeeder
              VALUES (?, ?, ?, ?, ?, ?, (SELECT address || \' - \' || city FROM companies WHERE id = ?), ?, ?)',
             [$this->companies[$company], $this->users[$client], $title, $description, $category, $priority, $this->companies[$company], $at, $at],
         );
-        $this->event($id, $client, 'CREATED', 'Chamado aberto', null, 'open', null, $ago);
+        $this->event($id, $client, TicketEventType::Created, 'Chamado aberto', null, TicketStatus::Open, null, $ago);
 
         return $id;
     }
@@ -269,7 +272,7 @@ final class DemoSeeder
             [$this->users[$user], $at, $at, $ticketId],
         );
         $name = (string) $this->db->fetchValue('SELECT name FROM users WHERE id = ?', [$this->users[$user]]);
-        $this->event($ticketId, $user, 'ASSUMED', "Chamado assumido por {$name}", 'open', 'assumed', null, $ago);
+        $this->event($ticketId, $user, TicketEventType::Assumed, "Chamado assumido por {$name}", TicketStatus::Open, TicketStatus::Assumed, null, $ago);
     }
 
     private function resolve(int $ticketId, string $user, string $resolution, string $ago): void
@@ -279,14 +282,14 @@ final class DemoSeeder
             "UPDATE tickets SET status = 'resolved', resolution = ?, resolved_at = ?, updated_at = ? WHERE id = ?",
             [$resolution, $at, $at, $ticketId],
         );
-        $this->event($ticketId, $user, 'RESOLVED', 'Resolvido remotamente: ' . $resolution, 'assumed', 'resolved', null, $ago);
+        $this->event($ticketId, $user, TicketEventType::Resolved, 'Resolvido remotamente: ' . $resolution, TicketStatus::Assumed, TicketStatus::Resolved, null, $ago);
     }
 
     private function close(int $ticketId, string $user, string $ago): void
     {
         $at = $this->ago($ago);
         $this->db->execute("UPDATE tickets SET status = 'closed', closed_at = ?, updated_at = ? WHERE id = ?", [$at, $at, $ticketId]);
-        $this->event($ticketId, $user, 'CLOSED', 'Solução confirmada pelo cliente', 'resolved', 'closed', null, $ago);
+        $this->event($ticketId, $user, TicketEventType::Closed, 'Solução confirmada pelo cliente', TicketStatus::Resolved, TicketStatus::Closed, null, $ago);
     }
 
     private function workOrder(int $ticketId, string $user, string $priority, string $ago, ?string $notes = null): int
@@ -298,7 +301,7 @@ final class DemoSeeder
             [$ticketId, $this->users[$user], $priority, $this->clock->sql($created->modify("+{$hours} hours")), $notes, $this->clock->sql($created), $this->clock->sql($created)],
         );
         $this->db->execute("UPDATE tickets SET status = 'awaiting_technician' WHERE id = ?", [$ticketId]);
-        $this->event($ticketId, $user, 'WO_CREATED', sprintf('OS-%05d criada (prazo de %dh)', $id, $hours), 'assumed', 'awaiting_technician', $id, $ago);
+        $this->event($ticketId, $user, TicketEventType::WorkOrderCreated, sprintf('OS-%05d criada (prazo de %dh)', $id, $hours), TicketStatus::Assumed, TicketStatus::AwaitingTechnician, $id, $ago);
 
         return $id;
     }
@@ -313,7 +316,7 @@ final class DemoSeeder
         $this->db->execute("UPDATE work_orders SET status = 'in_progress', accepted_at = ? WHERE id = ?", [$at, $workOrderId]);
         $this->db->execute("UPDATE tickets SET status = 'in_progress' WHERE id = ?", [$ticketId]);
         $name = (string) $this->db->fetchValue('SELECT name FROM users WHERE id = ?', [$this->users[$technician]]);
-        $this->event($ticketId, $technician, 'WO_ACCEPTED', "{$name} aceitou a OS e é o técnico principal", 'awaiting_technician', 'in_progress', $workOrderId, $ago);
+        $this->event($ticketId, $technician, TicketEventType::WorkOrderAccepted, "{$name} aceitou a OS e é o técnico principal", TicketStatus::AwaitingTechnician, TicketStatus::InProgress, $workOrderId, $ago);
     }
 
     private function support(int $workOrderId, int $ticketId, string $technician, string $by, string $ago): void
@@ -323,7 +326,7 @@ final class DemoSeeder
             [$workOrderId, $this->users[$technician], $this->ago($ago)],
         );
         $name = (string) $this->db->fetchValue('SELECT name FROM users WHERE id = ?', [$this->users[$technician]]);
-        $this->event($ticketId, $by, 'TECHNICIAN_ADDED', "{$name} entrou como apoio", null, null, $workOrderId, $ago);
+        $this->event($ticketId, $by, TicketEventType::TechnicianAdded, "{$name} entrou como apoio", null, null, $workOrderId, $ago);
     }
 
     /**
@@ -340,7 +343,7 @@ final class DemoSeeder
                 "UPDATE work_order_technicians SET status = 'completed', notes = ?, completed_at = ? WHERE work_order_id = ? AND technician_id = ?",
                 [$notes, $this->clock->sql($when), $workOrderId, $this->users[$technician]],
             );
-            $this->event($ticketId, $technician, 'TECHNICIAN_COMPLETED', 'Parte concluída: ' . $notes, null, null, $workOrderId, null, $when);
+            $this->event($ticketId, $technician, TicketEventType::TechnicianCompleted, 'Parte concluída: ' . $notes, null, null, $workOrderId, null, $when);
         }
         $this->db->execute("UPDATE work_orders SET status = 'completed', completed_at = ? WHERE id = ?", [$this->clock->sql($at), $workOrderId]);
         if ($deadline !== null) {
@@ -357,7 +360,7 @@ final class DemoSeeder
             [$this->clock->sql($at), implode("\n", $notesByTechnician), $ticketId],
         );
         $last = (string) array_key_last($notesByTechnician);
-        $this->event($ticketId, $last, 'WO_COMPLETED', sprintf('OS-%05d concluída por toda a equipe', $workOrderId), 'in_progress', 'resolved', $workOrderId, null, $at);
+        $this->event($ticketId, $last, TicketEventType::WorkOrderCompleted, sprintf('OS-%05d concluída por toda a equipe', $workOrderId), TicketStatus::InProgress, TicketStatus::Resolved, $workOrderId, null, $at);
     }
 
     private function comment(int $ticketId, string $user, string $body, bool $internal, string $ago): void
@@ -383,18 +386,18 @@ final class DemoSeeder
         $statement->bindValue(7, $content, \PDO::PARAM_LOB);
         $statement->bindValue(8, $this->ago($ago));
         $statement->execute();
-        $this->event($ticketId, $user, 'ATTACHMENT_ADDED', "Anexo(s) adicionado(s): {$name}", null, null, null, $ago);
+        $this->event($ticketId, $user, TicketEventType::AttachmentAdded, "Anexo(s) adicionado(s): {$name}", null, null, null, $ago);
     }
 
     /**
      * @param list<string> $users
      */
-    private function notify(array $users, ?int $ticketId, string $type, string $message, string $ago, bool $read = false): void
+    private function notify(array $users, ?int $ticketId, NotificationType $type, string $message, string $ago, bool $read = false): void
     {
         foreach ($users as $user) {
             $this->db->execute(
                 'INSERT INTO notifications (user_id, ticket_id, type, message, read_at, created_at) VALUES (?, ?, ?, ?, ?, ?)',
-                [$this->users[$user], $ticketId, $type, sprintf($message, $ticketId ?? 0), $read ? $this->ago($ago) : null, $this->ago($ago)],
+                [$this->users[$user], $ticketId, $type->value, sprintf($message, $ticketId ?? 0), $read ? $this->ago($ago) : null, $this->ago($ago)],
             );
         }
     }
@@ -402,10 +405,10 @@ final class DemoSeeder
     private function event(
         int $ticketId,
         ?string $user,
-        string $action,
+        TicketEventType $type,
         string $description,
-        ?string $old,
-        ?string $new,
+        ?TicketStatus $old,
+        ?TicketStatus $new,
         ?int $workOrderId,
         ?string $ago,
         ?DateTimeImmutable $at = null,
@@ -413,7 +416,7 @@ final class DemoSeeder
         $this->db->execute(
             'INSERT INTO ticket_events (ticket_id, work_order_id, user_id, action, description, old_status, new_status, created_at)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-            [$ticketId, $workOrderId, $user === null ? null : $this->users[$user], $action, $description, $old, $new,
+            [$ticketId, $workOrderId, $user === null ? null : $this->users[$user], $type->value, $description, $old?->value, $new?->value,
                 $at !== null ? $this->clock->sql($at) : $this->ago((string) $ago)],
         );
     }

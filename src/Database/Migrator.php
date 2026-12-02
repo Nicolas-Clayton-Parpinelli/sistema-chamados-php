@@ -4,9 +4,13 @@ declare(strict_types=1);
 
 namespace App\Database;
 
+use RuntimeException;
+
 /**
  * Aplica, em ordem, os arquivos .sql de database/migrations que ainda não rodaram.
- * Usa um advisory lock para que duas instâncias subindo ao mesmo tempo não migrem juntas.
+ * - Advisory lock: duas instâncias subindo ao mesmo tempo não migram juntas.
+ * - Uma transação por arquivo: ou a migration entra inteira, ou nada muda.
+ * - Checksum: uma migration já aplicada que for editada depois interrompe a inicialização.
  */
 final class Migrator
 {
@@ -31,14 +35,36 @@ final class Migrator
                     applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
                 )',
             );
+            $this->db->execute('ALTER TABLE schema_migrations ADD COLUMN IF NOT EXISTS checksum CHAR(64)');
 
-            $applied = array_column($this->db->fetchAll('SELECT version FROM schema_migrations'), 'version');
+            $files = $this->files();
+            $applied = [];
+            foreach ($this->db->fetchAll('SELECT version, checksum FROM schema_migrations') as $row) {
+                $version = (string) $row['version'];
+                $applied[$version] = true;
+                if (!isset($files[$version])) {
+                    continue;
+                }
+                $checksum = hash_file('sha256', $files[$version]);
+                if ($row['checksum'] === null) {
+                    $this->db->execute('UPDATE schema_migrations SET checksum = ? WHERE version = ?', [$checksum, $version]);
+                } elseif ($row['checksum'] !== $checksum) {
+                    throw new RuntimeException("A migration {$version} foi alterada depois de aplicada. Crie uma nova migration em vez de editar a antiga.");
+                }
+            }
+
             $ran = [];
-            foreach ($this->pending($applied) as $version => $file) {
+            foreach ($files as $version => $file) {
+                if (isset($applied[$version])) {
+                    continue;
+                }
                 $sql = (string) file_get_contents($file);
-                $this->db->transaction(function (Database $db) use ($sql, $version): void {
+                $this->db->transaction(function (Database $db) use ($sql, $version, $file): void {
                     $db->pdo()->exec($sql);
-                    $db->execute('INSERT INTO schema_migrations (version) VALUES (?)', [$version]);
+                    $db->execute(
+                        'INSERT INTO schema_migrations (version, checksum) VALUES (?, ?)',
+                        [$version, hash_file('sha256', $file)],
+                    );
                 });
                 $ran[] = $version;
             }
@@ -50,21 +76,17 @@ final class Migrator
     }
 
     /**
-     * @param list<mixed> $applied
-     * @return array<string, string>
+     * @return array<string, string> versão => caminho, em ordem
      */
-    private function pending(array $applied): array
+    private function files(): array
     {
         $files = glob(rtrim($this->directory, '/') . '/*.sql') ?: [];
         sort($files);
-        $pending = [];
+        $result = [];
         foreach ($files as $file) {
-            $version = basename($file, '.sql');
-            if (!in_array($version, $applied, true)) {
-                $pending[$version] = $file;
-            }
+            $result[basename($file, '.sql')] = $file;
         }
 
-        return $pending;
+        return $result;
     }
 }

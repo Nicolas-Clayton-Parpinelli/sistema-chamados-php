@@ -5,26 +5,34 @@ declare(strict_types=1);
 namespace App\Repository;
 
 use App\Database\Database;
+use App\Domain\Category;
+use App\Domain\Priority;
 use App\Domain\Role;
 use App\Domain\Ticket;
 use App\Domain\TicketStatus;
 use App\Domain\User;
+use App\Domain\WorkOrderStatus;
+use App\Exception\BusinessRuleException;
 use App\Support\Clock;
+use App\Support\Sql;
+use InvalidArgumentException;
 
 /**
- * Consultas de chamados. A visibilidade por perfil é aplicada aqui (escopo),
- * para que nenhuma listagem vaze chamados de outra empresa.
+ * Consultas e gravações de chamados.
+ * - A visibilidade por perfil é aplicada no próprio WHERE: nenhuma listagem vaza chamados de outra empresa.
+ * - Toda mudança de situação passa por transition(), que impõe a máquina de estados de TicketStatus.
  */
 final class TicketRepository
 {
-    private const SELECT = "SELECT t.*, c.name AS company_name, o.name AS opened_by_name, a.name AS assigned_to_name,
-                                   (SELECT w.id FROM work_orders w
-                                     WHERE w.ticket_id = t.id AND w.status IN ('available', 'in_progress')
-                                     LIMIT 1) AS active_work_order_id
+    private const SELECT = 'SELECT t.*, c.name AS company_name, o.name AS opened_by_name, a.name AS assigned_to_name, w.id AS active_work_order_id
                             FROM tickets t
                             JOIN companies c ON c.id = t.company_id
                             JOIN users o ON o.id = t.opened_by
-                            LEFT JOIN users a ON a.id = t.assigned_to";
+                            LEFT JOIN users a ON a.id = t.assigned_to
+                            LEFT JOIN work_orders w ON w.ticket_id = t.id AND w.status IN (%s)';
+
+    /** Colunas que podem mudar junto com a situação. Lista fixa: nada de SQL montado com nome vindo de fora. */
+    private const TRANSITION_COLUMNS = ['assigned_to', 'assumed_at', 'resolved_at', 'closed_at', 'cancelled_at', 'resolution', 'cancel_reason'];
 
     public function __construct(
         private readonly Database $db,
@@ -34,19 +42,48 @@ final class TicketRepository
 
     public function find(int $id): ?Ticket
     {
-        $row = $this->db->fetchOne(self::SELECT . ' WHERE t.id = ?', [$id]);
+        $row = $this->db->fetchOne($this->select() . ' WHERE t.id = ?', [$id]);
 
         return $row === null ? null : Ticket::fromRow($row);
     }
 
     /**
-     * Trava a linha do chamado até o fim da transação (evita duas ações simultâneas no mesmo chamado).
+     * Trava a linha do chamado até o fim da transação e devolve a situação atual.
+     * Ordem de travas do sistema: sempre o chamado antes da OS (evita deadlock).
      */
-    public function lockStatus(int $id): ?TicketStatus
+    public function lock(int $id): ?TicketStatus
     {
         $status = $this->db->fetchValue('SELECT status FROM tickets WHERE id = ? FOR UPDATE', [$id]);
 
         return is_string($status) ? TicketStatus::from($status) : null;
+    }
+
+    /**
+     * Muda a situação respeitando a máquina de estados. O UPDATE só acontece se o chamado
+     * ainda estiver em $from (proteção contra duas pessoas agindo ao mesmo tempo).
+     *
+     * @param array<string, mixed> $extra colunas de controle (assumed_at, resolution...)
+     */
+    public function transition(int $id, TicketStatus $from, TicketStatus $to, array $extra = []): void
+    {
+        if (!$from->canTransitionTo($to)) {
+            throw new BusinessRuleException("Um chamado \"{$from->label()}\" não pode passar para \"{$to->label()}\".");
+        }
+        $sets = ['status = ?', 'updated_at = ?'];
+        $params = [$to->value, $this->clock->sql()];
+        foreach ($extra as $column => $value) {
+            if (!in_array($column, self::TRANSITION_COLUMNS, true)) {
+                throw new InvalidArgumentException("Coluna não permitida: {$column}");
+            }
+            $sets[] = "{$column} = ?";
+            $params[] = $value;
+        }
+        array_push($params, $id, $from->value);
+
+        $changed = $this->db->execute('UPDATE tickets SET ' . implode(', ', $sets) . ' WHERE id = ? AND status = ?', $params);
+        if ($changed === 0) {
+            throw new BusinessRuleException('O chamado mudou de situação enquanto você agia. Atualize a página e confira.');
+        }
     }
 
     /**
@@ -56,15 +93,10 @@ final class TicketRepository
     public function list(User $viewer, array $filters, int $limit, int $offset): array
     {
         [$where, $params] = $this->where($viewer, $filters);
-        $params[] = $limit;
-        $params[] = $offset;
+        array_push($params, $limit, $offset);
 
         $rows = $this->db->fetchAll(
-            self::SELECT . " WHERE {$where}
-             ORDER BY CASE WHEN t.status IN ('resolved', 'closed', 'cancelled') THEN 1 ELSE 0 END,
-                      CASE t.priority WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END,
-                      t.created_at DESC
-             LIMIT ? OFFSET ?",
+            $this->select() . " WHERE {$where} ORDER BY t.is_finished, t.priority_rank, t.created_at DESC LIMIT ? OFFSET ?",
             $params,
         );
 
@@ -82,7 +114,7 @@ final class TicketRepository
     }
 
     /**
-     * Contagem por status dentro do que o usuário pode ver.
+     * Contagem por situação dentro do que o usuário pode ver.
      *
      * @return array<string, int>
      */
@@ -99,54 +131,42 @@ final class TicketRepository
     }
 
     /**
-     * @param array{company_id: int, opened_by: int, title: string, description: string, category: string, priority: string, address: ?string} $data
+     * Quantos chamados o usuário abriu desde $since (limite anti-abuso).
+     */
+    public function countOpenedBySince(int $userId, string $since): int
+    {
+        return $this->db->fetchInt('SELECT COUNT(*) FROM tickets WHERE opened_by = ? AND created_at >= ?', [$userId, $since]);
+    }
+
+    /**
+     * @param array{company_id: int, opened_by: int, title: string, description: string, category: Category, priority: Priority, address: ?string} $data
      */
     public function create(array $data): int
     {
+        $now = $this->clock->sql();
+
         return $this->db->insert(
             'INSERT INTO tickets (company_id, opened_by, title, description, category, priority, address, created_at, updated_at)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-            [$data['company_id'], $data['opened_by'], $data['title'], $data['description'], $data['category'], $data['priority'], $data['address'],
-                $this->clock->sql(), $this->clock->sql()],
+            [$data['company_id'], $data['opened_by'], $data['title'], $data['description'], $data['category']->value,
+                $data['priority']->value, $data['address'], $now, $now],
         );
     }
 
     /**
-     * @param array{title: string, description: string, category: string, address: ?string} $data
+     * @param array{title: string, description: string, category: Category, address: ?string} $data
      */
     public function updateContent(int $id, array $data): void
     {
         $this->db->execute(
-            'UPDATE tickets SET title = ?, description = ?, category = ?, address = ?, updated_at = now() WHERE id = ?',
-            [$data['title'], $data['description'], $data['category'], $data['address'], $id],
+            'UPDATE tickets SET title = ?, description = ?, category = ?, address = ?, updated_at = ? WHERE id = ?',
+            [$data['title'], $data['description'], $data['category']->value, $data['address'], $this->clock->sql(), $id],
         );
     }
 
-    public function updatePriority(int $id, string $priority): void
+    public function updatePriority(int $id, Priority $priority): void
     {
-        $this->db->execute('UPDATE tickets SET priority = ?, updated_at = now() WHERE id = ?', [$priority, $id]);
-    }
-
-    /**
-     * Muda o status e, opcionalmente, outras colunas de controle (assumed_at, resolution etc.).
-     * As colunas aceitas são fixas para não abrir espaço para SQL dinâmico.
-     *
-     * @param array<string, mixed> $extra
-     */
-    public function changeStatus(int $id, TicketStatus $status, array $extra = []): void
-    {
-        $allowed = ['assigned_to', 'assumed_at', 'resolved_at', 'closed_at', 'cancelled_at', 'resolution', 'cancel_reason'];
-        $sets = ['status = ?', 'updated_at = now()'];
-        $params = [$status->value];
-        foreach ($extra as $column => $value) {
-            if (!in_array($column, $allowed, true)) {
-                throw new \InvalidArgumentException("Coluna não permitida: {$column}");
-            }
-            $sets[] = "{$column} = ?";
-            $params[] = $value;
-        }
-        $params[] = $id;
-        $this->db->execute('UPDATE tickets SET ' . implode(', ', $sets) . ' WHERE id = ?', $params);
+        $this->db->execute('UPDATE tickets SET priority = ?, updated_at = ? WHERE id = ?', [$priority->value, $this->clock->sql(), $id]);
     }
 
     public function incrementReopenCount(int $id): void
@@ -155,16 +175,30 @@ final class TicketRepository
     }
 
     /**
-     * O técnico participa (ou participou) de alguma OS deste chamado?
+     * O técnico pode ver o chamado? (participa ou participou de uma OS dele, ou há OS disponível)
      */
-    public function technicianInvolved(int $ticketId, int $technicianId): bool
+    public function technicianCanSee(int $ticketId, int $technicianId): bool
     {
-        return $this->db->fetchInt(
-            "SELECT COUNT(*) FROM work_orders w
-             LEFT JOIN work_order_technicians m ON m.work_order_id = w.id AND m.technician_id = ?
-             WHERE w.ticket_id = ? AND (m.technician_id IS NOT NULL OR w.status = 'available')",
-            [$technicianId, $ticketId],
-        ) > 0;
+        return $this->db->fetchValue('SELECT 1 FROM tickets t WHERE t.id = ? AND ' . self::technicianScope(), [$ticketId, $technicianId]) !== null;
+    }
+
+    /**
+     * Regra única de visibilidade do técnico, usada nas listagens e na Policy.
+     * Espera um parâmetro: o id do técnico.
+     */
+    private static function technicianScope(): string
+    {
+        return sprintf(
+            "EXISTS (SELECT 1 FROM work_orders w2
+                     LEFT JOIN work_order_technicians m ON m.work_order_id = w2.id AND m.technician_id = ?
+                     WHERE w2.ticket_id = t.id AND (m.technician_id IS NOT NULL OR w2.status = '%s'))",
+            WorkOrderStatus::Available->value,
+        );
+    }
+
+    private function select(): string
+    {
+        return sprintf(self::SELECT, Sql::in(WorkOrderStatus::activeCases()));
     }
 
     /**
@@ -181,26 +215,24 @@ final class TicketRepository
             $where[] = 't.company_id = ?';
             $params[] = (int) $viewer->companyId;
         } elseif ($viewer->role === Role::Technician) {
-            $where[] = "EXISTS (SELECT 1 FROM work_orders w
-                                LEFT JOIN work_order_technicians m ON m.work_order_id = w.id AND m.technician_id = ?
-                                WHERE w.ticket_id = t.id AND (m.technician_id IS NOT NULL OR w.status = 'available'))";
+            $where[] = self::technicianScope();
             $params[] = $viewer->id;
         }
 
         $status = $filters['status'] ?? '';
         if ($status === 'active') {
-            $where[] = "t.status NOT IN ('resolved', 'closed', 'cancelled')";
+            $where[] = 'NOT t.is_finished';
         } elseif ($status === 'queue') {
-            $where[] = "t.status IN ('open', 'reopened')";
+            $where[] = 't.status IN (' . Sql::in(TicketStatus::queueCases()) . ')';
         } elseif (TicketStatus::tryFrom($status) !== null) {
             $where[] = 't.status = ?';
             $params[] = $status;
         }
-        if (in_array($filters['priority'] ?? '', ['low', 'medium', 'high'], true)) {
+        if (Priority::tryFrom($filters['priority'] ?? '') !== null) {
             $where[] = 't.priority = ?';
             $params[] = $filters['priority'];
         }
-        if (($filters['category'] ?? '') !== '') {
+        if (Category::tryFrom($filters['category'] ?? '') !== null) {
             $where[] = 't.category = ?';
             $params[] = $filters['category'];
         }
@@ -214,15 +246,14 @@ final class TicketRepository
         }
         $search = trim($filters['search'] ?? '');
         if ($search !== '') {
-            $digits = ltrim((string) preg_replace('/\D/', '', $search), '0');
-            if (preg_match('/^(ch-?)?\d+$/i', $search) === 1 && $digits !== '') {
+            $number = ltrim((string) preg_replace('/\D/', '', $search), '0');
+            if (preg_match('/^(ch-?)?\d+$/i', $search) === 1 && $number !== '') {
                 $where[] = 't.id = ?';
-                $params[] = (int) $digits;
+                $params[] = (int) $number;
             } else {
                 $where[] = '(t.title ILIKE ? OR t.description ILIKE ?)';
                 $term = '%' . like_escape($search) . '%';
-                $params[] = $term;
-                $params[] = $term;
+                array_push($params, $term, $term);
             }
         }
 

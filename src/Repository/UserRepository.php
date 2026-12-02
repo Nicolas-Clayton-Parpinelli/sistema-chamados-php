@@ -7,16 +7,20 @@ namespace App\Repository;
 use App\Database\Database;
 use App\Domain\Role;
 use App\Domain\User;
+use App\Support\Clock;
+use App\Support\Sql;
 
 final class UserRepository
 {
-    private const SELECT = 'SELECT u.id, u.name, u.email, u.role, u.company_id, u.is_active, u.phone,
-                                   u.last_login_at, u.created_at, c.name AS company_name
+    private const SELECT = 'SELECT u.id, u.name, u.email, u.role, u.company_id, u.is_active, u.phone, u.last_login_at,
+                                   c.name AS company_name, c.is_active AS company_active
                             FROM users u
                             LEFT JOIN companies c ON c.id = u.company_id';
 
-    public function __construct(private readonly Database $db)
-    {
+    public function __construct(
+        private readonly Database $db,
+        private readonly Clock $clock,
+    ) {
     }
 
     public function find(int $id): ?User
@@ -26,19 +30,11 @@ final class UserRepository
         return $row === null ? null : User::fromRow($row);
     }
 
-    /**
-     * Linha completa (inclui o hash da senha) para autenticação.
-     *
-     * @return array<string, mixed>|null
-     */
-    public function findCredentialsByEmail(string $email): ?array
+    public function findByEmail(string $email): ?User
     {
-        return $this->db->fetchOne(
-            'SELECT u.*, c.is_active AS company_active
-             FROM users u LEFT JOIN companies c ON c.id = u.company_id
-             WHERE lower(u.email) = lower(?)',
-            [$email],
-        );
+        $row = $this->db->fetchOne(self::SELECT . ' WHERE lower(u.email) = lower(?)', [$email]);
+
+        return $row === null ? null : User::fromRow($row);
     }
 
     public function passwordHash(int $id): ?string
@@ -50,25 +46,24 @@ final class UserRepository
 
     public function emailExists(string $email, ?int $exceptId = null): bool
     {
-        return $this->db->fetchInt(
-            'SELECT COUNT(*) FROM users WHERE lower(email) = lower(?) AND id <> ?',
+        return $this->db->fetchValue(
+            'SELECT 1 FROM users WHERE lower(email) = lower(?) AND id <> ?',
             [$email, $exceptId ?? 0],
-        ) > 0;
+        ) !== null;
     }
 
     /**
      * @param array{search?: string, role?: string, status?: string} $filters
-     * @return list<array<string, mixed>>
+     * @return list<User>
      */
     public function list(array $filters, int $limit, int $offset): array
     {
         [$where, $params] = $this->filters($filters);
-        $params[] = $limit;
-        $params[] = $offset;
+        array_push($params, $limit, $offset);
 
-        return $this->db->fetchAll(
-            self::SELECT . " WHERE {$where} ORDER BY u.is_active DESC, u.name LIMIT ? OFFSET ?",
-            $params,
+        return array_map(
+            User::fromRow(...),
+            $this->db->fetchAll(self::SELECT . " WHERE {$where} ORDER BY u.is_active DESC, u.name LIMIT ? OFFSET ?", $params),
         );
     }
 
@@ -87,13 +82,10 @@ final class UserRepository
      */
     public function activeByRole(Role ...$roles): array
     {
-        $placeholders = implode(',', array_fill(0, count($roles), '?'));
-        $rows = $this->db->fetchAll(
-            self::SELECT . " WHERE u.is_active AND u.role IN ({$placeholders}) ORDER BY u.name",
-            array_map(static fn (Role $r): string => $r->value, $roles),
+        return array_map(
+            User::fromRow(...),
+            $this->db->fetchAll(self::SELECT . ' WHERE u.is_active AND u.role IN (' . Sql::in($roles) . ') ORDER BY u.name'),
         );
-
-        return array_map(User::fromRow(...), $rows);
     }
 
     /**
@@ -101,7 +93,9 @@ final class UserRepository
      */
     public function activeIdsByRole(Role ...$roles): array
     {
-        return array_map(static fn (User $u): int => $u->id, $this->activeByRole(...$roles));
+        $rows = $this->db->fetchAll('SELECT id FROM users WHERE is_active AND role IN (' . Sql::in($roles) . ')');
+
+        return array_map(static fn (array $r): int => (int) $r['id'], $rows);
     }
 
     /**
@@ -110,58 +104,65 @@ final class UserRepository
     public function activeClientIds(int $companyId): array
     {
         $rows = $this->db->fetchAll(
-            "SELECT id FROM users WHERE company_id = ? AND role = 'client' AND is_active",
-            [$companyId],
+            'SELECT id FROM users WHERE company_id = ? AND role = ? AND is_active',
+            [$companyId, Role::Client->value],
         );
 
         return array_map(static fn (array $r): int => (int) $r['id'], $rows);
     }
 
     /**
-     * @param array{name: string, email: string, password_hash: string, role: string, company_id: ?int, phone: ?string} $data
+     * @param array{name: string, email: string, password_hash: string, role: Role, company_id: ?int, phone: ?string} $data
      */
     public function create(array $data): int
     {
+        $now = $this->clock->sql();
+
         return $this->db->insert(
-            'INSERT INTO users (name, email, password_hash, role, company_id, phone) VALUES (?, ?, ?, ?, ?, ?)',
-            [$data['name'], $data['email'], $data['password_hash'], $data['role'], $data['company_id'], $data['phone']],
+            'INSERT INTO users (name, email, password_hash, role, company_id, phone, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+            [$data['name'], $data['email'], $data['password_hash'], $data['role']->value, $data['company_id'], $data['phone'], $now, $now],
         );
     }
 
     /**
-     * @param array{name: string, email: string, role: string, company_id: ?int, phone: ?string} $data
+     * @param array{name: string, email: string, role: Role, company_id: ?int, phone: ?string} $data
      */
     public function update(int $id, array $data): void
     {
         $this->db->execute(
-            'UPDATE users SET name = ?, email = ?, role = ?, company_id = ?, phone = ?, updated_at = now() WHERE id = ?',
-            [$data['name'], $data['email'], $data['role'], $data['company_id'], $data['phone'], $id],
+            'UPDATE users SET name = ?, email = ?, role = ?, company_id = ?, phone = ?, updated_at = ? WHERE id = ?',
+            [$data['name'], $data['email'], $data['role']->value, $data['company_id'], $data['phone'], $this->clock->sql(), $id],
         );
     }
 
     public function updateProfile(int $id, string $name, ?string $phone): void
     {
-        $this->db->execute('UPDATE users SET name = ?, phone = ?, updated_at = now() WHERE id = ?', [$name, $phone, $id]);
+        $this->db->execute('UPDATE users SET name = ?, phone = ?, updated_at = ? WHERE id = ?', [$name, $phone, $this->clock->sql(), $id]);
     }
 
     public function updatePassword(int $id, string $hash): void
     {
-        $this->db->execute('UPDATE users SET password_hash = ?, updated_at = now() WHERE id = ?', [$hash, $id]);
+        $this->db->execute('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?', [$hash, $this->clock->sql(), $id]);
     }
 
     public function setActive(int $id, bool $active): void
     {
-        $this->db->execute('UPDATE users SET is_active = ?, updated_at = now() WHERE id = ?', [$active, $id]);
+        $this->db->execute('UPDATE users SET is_active = ?, updated_at = ? WHERE id = ?', [$active, $this->clock->sql(), $id]);
     }
 
     public function touchLastLogin(int $id): void
     {
-        $this->db->execute('UPDATE users SET last_login_at = now() WHERE id = ?', [$id]);
+        $this->db->execute('UPDATE users SET last_login_at = ? WHERE id = ?', [$this->clock->sql(), $id]);
     }
 
-    public function countActiveAdmins(): int
+    /**
+     * Trava os administradores ativos e devolve quantos são. Usado antes de desativar um admin,
+     * para dois admins não se desativarem ao mesmo tempo e deixarem o sistema sem nenhum.
+     */
+    public function lockActiveAdmins(): int
     {
-        return $this->db->fetchInt("SELECT COUNT(*) FROM users WHERE role = 'admin' AND is_active");
+        return count($this->db->fetchAll('SELECT id FROM users WHERE role = ? AND is_active FOR UPDATE', [Role::Admin->value]));
     }
 
     /**
@@ -172,13 +173,13 @@ final class UserRepository
     {
         $where = ['TRUE'];
         $params = [];
-        if (($filters['search'] ?? '') !== '') {
+        $search = $filters['search'] ?? '';
+        if ($search !== '') {
             $where[] = '(u.name ILIKE ? OR u.email ILIKE ?)';
-            $term = '%' . like_escape($filters['search'] ?? '') . '%';
-            $params[] = $term;
-            $params[] = $term;
+            $term = '%' . like_escape($search) . '%';
+            array_push($params, $term, $term);
         }
-        if (($filters['role'] ?? '') !== '' && Role::tryFrom($filters['role'] ?? '') !== null) {
+        if (Role::tryFrom($filters['role'] ?? '') !== null) {
             $where[] = 'u.role = ?';
             $params[] = $filters['role'];
         }

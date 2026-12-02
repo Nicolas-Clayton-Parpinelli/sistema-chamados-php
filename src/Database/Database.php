@@ -6,6 +6,7 @@ namespace App\Database;
 
 use InvalidArgumentException;
 use PDO;
+use PDOException;
 use PDOStatement;
 use Throwable;
 
@@ -14,6 +15,10 @@ use Throwable;
  */
 final class Database
 {
+    /** Deadlock e falha de serialização: a transação inteira pode ser repetida com segurança. */
+    private const RETRYABLE_STATES = ['40P01', '40001'];
+    private const MAX_ATTEMPTS = 3;
+
     public function __construct(private readonly PDO $pdo)
     {
     }
@@ -35,8 +40,8 @@ final class Database
             $parts['port'] ?? 5432,
             ltrim($parts['path'], '/'),
         );
-        $sslMode = is_string($query['sslmode'] ?? null) ? $query['sslmode'] : null;
-        if ($sslMode !== null) {
+        $sslMode = $query['sslmode'] ?? null;
+        if (is_string($sslMode)) {
             $dsn .= ';sslmode=' . $sslMode;
         }
 
@@ -51,7 +56,9 @@ final class Database
                 PDO::ATTR_TIMEOUT => 10,
             ],
         );
-        $pdo->exec("SET TIME ZONE 'UTC'");
+        // Limites de segurança: nenhuma consulta ou espera por trava segura a conexão indefinidamente.
+        $pdo->exec("SET TIME ZONE 'UTC'; SET statement_timeout = '15s'; SET lock_timeout = '5s'; "
+            . "SET idle_in_transaction_session_timeout = '30s'");
 
         return new self($pdo);
     }
@@ -128,6 +135,8 @@ final class Database
 
     /**
      * Executa o callback dentro de uma transação. Transações aninhadas reaproveitam a externa.
+     * Em caso de deadlock ou falha de serialização, a transação é repetida (até 3 tentativas):
+     * o callback só mexe no banco, então repetir é seguro.
      *
      * @template T
      * @param callable(self): T $callback
@@ -139,16 +148,36 @@ final class Database
             return $callback($this);
         }
 
-        $this->pdo->beginTransaction();
-        try {
-            $result = $callback($this);
-            $this->pdo->commit();
+        for ($attempt = 1; ; $attempt++) {
+            $this->pdo->beginTransaction();
+            try {
+                $result = $callback($this);
+                $this->pdo->commit();
 
-            return $result;
-        } catch (Throwable $e) {
-            $this->pdo->rollBack();
-            throw $e;
+                return $result;
+            } catch (Throwable $e) {
+                $this->pdo->rollBack();
+                if (!self::isRetryable($e) || $attempt >= self::MAX_ATTEMPTS) {
+                    throw $e;
+                }
+                usleep(random_int(20_000, 80_000) * $attempt);
+            }
         }
+    }
+
+    /**
+     * Literal de array do PostgreSQL ('{1,2,3}') para listas de ids.
+     *
+     * @param list<int> $ids
+     */
+    public static function intArray(array $ids): string
+    {
+        return '{' . implode(',', array_map('intval', $ids)) . '}';
+    }
+
+    private static function isRetryable(Throwable $e): bool
+    {
+        return $e instanceof PDOException && in_array((string) $e->getCode(), self::RETRYABLE_STATES, true);
     }
 
     /**
