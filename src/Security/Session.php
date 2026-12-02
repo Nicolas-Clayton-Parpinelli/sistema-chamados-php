@@ -4,17 +4,19 @@ declare(strict_types=1);
 
 namespace App\Security;
 
+use SessionHandlerInterface;
+
 /**
- * Acesso à sessão com mensagens "flash" (valem para a próxima requisição apenas).
- * Em testes, a sessão funciona só em memória (sem session_start).
+ * Acesso à sessão com mensagens "flash" (valem só para a próxima requisição).
+ * Os dados ficam num array: depois de start() ele passa a apontar para $_SESSION.
+ * Sem start() (testes e linha de comando), funciona só em memória pelo mesmo caminho de código.
  */
-class Session
+final class Session
 {
     /** @var array<string, mixed> */
-    private array $memory = [];
-    private bool $native = false;
+    private array $data = [];
 
-    public function start(\SessionHandlerInterface $handler, bool $secure, int $lifetime): void
+    public function start(SessionHandlerInterface $handler, bool $secure, int $idleLifetime): void
     {
         if (session_status() === PHP_SESSION_ACTIVE) {
             return;
@@ -30,35 +32,30 @@ class Session
         ]);
         ini_set('session.use_strict_mode', '1');
         ini_set('session.use_only_cookies', '1');
-        ini_set('session.gc_maxlifetime', (string) $lifetime);
-        ini_set('session.gc_probability', '1');
-        ini_set('session.gc_divisor', '100');
+        ini_set('session.sid_length', '48');
+        ini_set('session.sid_bits_per_character', '6');
+        ini_set('session.gc_maxlifetime', (string) $idleLifetime);
+        // A limpeza de sessões vencidas fica com a rotina de manutenção, fora do caminho da requisição.
+        ini_set('session.gc_probability', '0');
         session_start();
-        $this->native = true;
+        /** @var array<string, mixed> $_SESSION */
+        $this->data = &$_SESSION;
         $this->ageFlash();
     }
 
     public function get(string $key, mixed $default = null): mixed
     {
-        return $this->store()[$key] ?? $default;
+        return $this->data[$key] ?? $default;
     }
 
     public function set(string $key, mixed $value): void
     {
-        if ($this->native) {
-            $_SESSION[$key] = $value;
-        } else {
-            $this->memory[$key] = $value;
-        }
+        $this->data[$key] = $value;
     }
 
     public function forget(string $key): void
     {
-        if ($this->native) {
-            unset($_SESSION[$key]);
-        } else {
-            unset($this->memory[$key]);
-        }
+        unset($this->data[$key]);
     }
 
     public function pull(string $key, mixed $default = null): mixed
@@ -80,45 +77,46 @@ class Session
 
     public function getFlash(string $key, mixed $default = null): mixed
     {
-        $old = $this->get('_flash.old', []);
-        $new = $this->get('_flash.new', []);
+        foreach (['_flash.new', '_flash.old'] as $bucket) {
+            $values = $this->get($bucket, []);
+            if (is_array($values) && array_key_exists($key, $values)) {
+                return $values[$key];
+            }
+        }
 
-        return (is_array($new) && array_key_exists($key, $new) ? $new[$key] : null)
-            ?? (is_array($old) && array_key_exists($key, $old) ? $old[$key] : $default);
+        return $default;
     }
 
     /** Troca o id da sessão (contra fixação de sessão) mantendo os dados. */
     public function regenerate(): void
     {
-        if ($this->native) {
+        if (session_status() === PHP_SESSION_ACTIVE) {
             session_regenerate_id(true);
         }
+    }
+
+    public function id(): string
+    {
+        return session_status() === PHP_SESSION_ACTIVE ? (string) session_id() : '';
     }
 
     public function invalidate(): void
     {
-        if ($this->native) {
-            $_SESSION = [];
-            session_regenerate_id(true);
-        } else {
-            $this->memory = [];
-        }
-    }
-
-    /**
-     * @return array<string, mixed>
-     */
-    private function store(): array
-    {
-        /** @var array<string, mixed> $session */
-        $session = $this->native ? ($_SESSION ?? []) : $this->memory;
-
-        return $session;
+        $this->data = [];
+        $this->regenerate();
     }
 
     private function ageFlash(): void
     {
         $this->set('_flash.old', $this->get('_flash.new', []));
         $this->set('_flash.new', []);
+    }
+
+    /** Grava a sessão agora e libera a linha (usado antes das tarefas de segundo plano). */
+    public function close(): void
+    {
+        if (session_status() === PHP_SESSION_ACTIVE) {
+            session_write_close();
+        }
     }
 }

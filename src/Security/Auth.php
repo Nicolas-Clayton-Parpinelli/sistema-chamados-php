@@ -4,7 +4,8 @@ declare(strict_types=1);
 
 namespace App\Security;
 
-use App\Domain\Role;
+use App\Domain\AuditAction;
+use App\Domain\Limits;
 use App\Domain\User;
 use App\Repository\UserRepository;
 use App\Service\AuditLogger;
@@ -12,7 +13,7 @@ use App\Service\AuditLogger;
 /**
  * Autenticação por sessão.
  */
-class Auth
+final class Auth
 {
     private const SESSION_KEY = 'auth.user_id';
 
@@ -27,9 +28,13 @@ class Auth
         private readonly UserRepository $users,
         private readonly LoginThrottle $throttle,
         private readonly AuditLogger $audit,
+        private readonly DatabaseSessionHandler $sessions,
     ) {
     }
 
+    /**
+     * Usuário da sessão. Conta desativada ou cliente de empresa desativada perde a sessão na hora.
+     */
     public function user(): ?User
     {
         if ($this->resolved) {
@@ -38,15 +43,16 @@ class Auth
         $this->resolved = true;
 
         $id = $this->session->get(self::SESSION_KEY);
-        if (!is_int($id)) {
-            return null;
-        }
-        $user = $this->users->find($id);
-        if ($user === null || !$user->isActive) {
-            $this->session->forget(self::SESSION_KEY);
+        $user = is_int($id) ? $this->users->find($id) : null;
+        if ($user === null || !$user->canSignIn()) {
+            if ($id !== null) {
+                $this->session->invalidate();
+            }
+            $this->sessions->setUserId(null);
 
             return null;
         }
+        $this->sessions->setUserId($user->id);
 
         return $this->user = $user;
     }
@@ -59,33 +65,39 @@ class Auth
     public function attempt(string $email, string $password, string $ip): LoginResult
     {
         $email = mb_strtolower(trim($email));
+        // Entradas absurdas são recusadas antes de qualquer gravação (nada de lotar o banco pela tela de login).
+        if (mb_strlen($email) > Limits::EMAIL_MAX || strlen($password) > Limits::PASSWORD_INPUT_MAX_BYTES) {
+            return LoginResult::invalid();
+        }
+
         $locked = $this->throttle->lockedFor($email, $ip);
         if ($locked > 0) {
-            $this->audit->log(null, 'login.blocked', "E-mail: {$email}");
-
             return LoginResult::locked($locked);
         }
 
-        $row = $this->users->findCredentialsByEmail($email);
-        $hash = is_array($row) ? (string) $row['password_hash'] : self::DUMMY_HASH;
-        $valid = password_verify($password, $hash) && is_array($row);
+        $user = $this->users->findByEmail($email);
+        // Sempre roda o bcrypt, mesmo sem usuário: o tempo de resposta não revela se o e-mail existe.
+        $hash = $user !== null ? (string) $this->users->passwordHash($user->id) : self::DUMMY_HASH;
+        $passwordOk = password_verify($password, $hash);
 
-        if (!$valid || !(bool) $row['is_active'] || ($row['role'] === Role::Client->value && !(bool) $row['company_active'])) {
-            $this->throttle->hit($email, $ip);
-            $this->audit->log(is_array($row) ? (int) $row['id'] : null, 'login.failed', "E-mail: {$email}");
+        if ($user === null || !$passwordOk || !$user->canSignIn()) {
+            if ($this->throttle->hit($email, $ip)) {
+                $this->audit->log($user?->id, AuditAction::LoginBlocked, 'E-mail: ' . self::mask($email));
+            }
+            $this->audit->log($user?->id, AuditAction::LoginFailed, 'E-mail: ' . self::mask($email));
 
-            return $valid ? LoginResult::inactive() : LoginResult::invalid();
+            // "Desativado" só aparece para quem acertou a senha.
+            return $user !== null && $passwordOk ? LoginResult::inactive() : LoginResult::invalid();
         }
 
-        $userId = (int) $row['id'];
         if (password_needs_rehash($hash, PASSWORD_DEFAULT)) {
-            $this->users->updatePassword($userId, password_hash($password, PASSWORD_DEFAULT));
+            $this->users->updatePassword($user->id, password_hash($password, PASSWORD_DEFAULT));
         }
 
         $this->throttle->clear($email, $ip);
-        $this->users->touchLastLogin($userId);
-        $this->login($userId);
-        $this->audit->log($userId, 'login.success');
+        $this->users->touchLastLogin($user->id);
+        $this->login($user->id);
+        $this->audit->log($user->id, AuditAction::LoginSuccess);
 
         return LoginResult::success();
     }
@@ -94,6 +106,7 @@ class Auth
     {
         $this->session->regenerate();
         $this->session->set(self::SESSION_KEY, $userId);
+        $this->sessions->setUserId($userId);
         $this->resolved = false;
         $this->user = null;
     }
@@ -102,11 +115,21 @@ class Auth
     {
         $user = $this->user();
         if ($user !== null) {
-            $this->audit->log($user->id, 'logout');
+            $this->audit->log($user->id, AuditAction::Logout);
         }
         $this->session->invalidate();
+        $this->sessions->setUserId(null);
         $this->user = null;
         $this->resolved = true;
+    }
+
+    /**
+     * Depois de trocar a senha: novo id para esta sessão e encerramento de todas as outras do usuário.
+     */
+    public function rotateAfterPasswordChange(int $userId): void
+    {
+        $this->session->regenerate();
+        $this->sessions->destroyOtherSessions($userId, $this->session->id());
     }
 
     /** Força a releitura do usuário (ex.: depois de editar o próprio perfil). */
@@ -114,5 +137,17 @@ class Auth
     {
         $this->resolved = false;
         $this->user = null;
+    }
+
+    /** "fulano@empresa.com" vira "fu***@empresa.com" na auditoria. */
+    private static function mask(string $email): string
+    {
+        $email = mb_substr($email, 0, Limits::EMAIL_MAX);
+        $at = mb_strpos($email, '@');
+        if ($at === false) {
+            return mb_substr($email, 0, 2) . '***';
+        }
+
+        return mb_substr($email, 0, min(2, $at)) . '***' . mb_substr($email, $at);
     }
 }

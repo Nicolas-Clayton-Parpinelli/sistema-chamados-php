@@ -5,18 +5,37 @@ declare(strict_types=1);
 namespace App\Security;
 
 use App\Database\Database;
+use App\Support\Clock;
 use SessionHandlerInterface;
+use SessionUpdateTimestampHandlerInterface;
 
 /**
- * Guarda as sessões no PostgreSQL. No plano gratuito do Render o disco é apagado a cada
- * reinício; com as sessões no banco, ninguém é deslogado por causa disso.
+ * Sessões guardadas no PostgreSQL (o disco do plano gratuito do Render é apagado a cada reinício).
+ *
+ * - O banco guarda só o SHA-256 do id: quem ler a tabela não consegue usar as sessões.
+ * - validateId() faz o "strict mode" do PHP funcionar: um id inventado pelo cliente é trocado por um novo.
+ * - Expiração por inatividade e também por tempo máximo total desde o login.
+ * - A sessão sabe de qual usuário é, para encerrar as sessões dele quando a senha muda ou a conta é desativada.
+ * - As datas vêm do Clock da aplicação (mesma fonte de tempo do resto do sistema e dos testes).
  */
-final class DatabaseSessionHandler implements SessionHandlerInterface
+final class DatabaseSessionHandler implements SessionHandlerInterface, SessionUpdateTimestampHandlerInterface
 {
+    private const ALIVE = 'last_activity > ? AND created_at > ?';
+
+    private ?int $userId = null;
+
     public function __construct(
         private readonly Database $db,
-        private readonly int $lifetime,
+        private readonly Clock $clock,
+        private readonly int $idleLifetime,
+        private readonly int $absoluteLifetime,
     ) {
+    }
+
+    /** Dono da sessão atual (gravado junto com os dados no fim da requisição). */
+    public function setUserId(?int $userId): void
+    {
+        $this->userId = $userId;
     }
 
     public function open(string $path, string $name): bool
@@ -29,11 +48,19 @@ final class DatabaseSessionHandler implements SessionHandlerInterface
         return true;
     }
 
+    public function validateId(string $id): bool
+    {
+        return $this->db->fetchValue(
+            'SELECT 1 FROM sessions WHERE id_hash = ? AND ' . self::ALIVE,
+            [self::hash($id), ...$this->limits()],
+        ) !== null;
+    }
+
     public function read(string $id): string
     {
         $payload = $this->db->fetchValue(
-            'SELECT payload FROM sessions WHERE id = ? AND last_activity > now() - make_interval(secs => ?)',
-            [$id, $this->lifetime],
+            'SELECT payload FROM sessions WHERE id_hash = ? AND ' . self::ALIVE,
+            [self::hash($id), ...$this->limits()],
         );
 
         return is_string($payload) ? $payload : '';
@@ -41,27 +68,76 @@ final class DatabaseSessionHandler implements SessionHandlerInterface
 
     public function write(string $id, string $data): bool
     {
+        $now = $this->clock->sql();
         $this->db->execute(
-            'INSERT INTO sessions (id, payload, last_activity) VALUES (?, ?, now())
-             ON CONFLICT (id) DO UPDATE SET payload = EXCLUDED.payload, last_activity = now()',
-            [$id, $data],
+            'INSERT INTO sessions (id_hash, user_id, payload, created_at, last_activity) VALUES (?, ?, ?, ?, ?)
+             ON CONFLICT (id_hash) DO UPDATE SET payload = EXCLUDED.payload, user_id = EXCLUDED.user_id, last_activity = EXCLUDED.last_activity',
+            [self::hash($id), $this->userId, $data, $now, $now],
         );
+
+        return true;
+    }
+
+    public function updateTimestamp(string $id, string $data): bool
+    {
+        $this->db->execute('UPDATE sessions SET last_activity = ? WHERE id_hash = ?', [$this->clock->sql(), self::hash($id)]);
 
         return true;
     }
 
     public function destroy(string $id): bool
     {
-        $this->db->execute('DELETE FROM sessions WHERE id = ?', [$id]);
+        $this->db->execute('DELETE FROM sessions WHERE id_hash = ?', [self::hash($id)]);
 
         return true;
     }
 
     public function gc(int $max_lifetime): int
     {
+        $now = $this->clock->now();
+
         return $this->db->execute(
-            'DELETE FROM sessions WHERE last_activity < now() - make_interval(secs => ?)',
-            [max($max_lifetime, $this->lifetime)],
+            'DELETE FROM sessions WHERE last_activity < ? OR created_at < ?',
+            [
+                $this->clock->sql($now->modify('-' . max($max_lifetime, $this->idleLifetime) . ' seconds')),
+                $this->clock->sql($now->modify('-' . $this->absoluteLifetime . ' seconds')),
+            ],
         );
+    }
+
+    /** Encerra as outras sessões do usuário (ex.: depois de trocar a senha). */
+    public function destroyOtherSessions(int $userId, string $currentId): int
+    {
+        return $this->db->execute('DELETE FROM sessions WHERE user_id = ? AND id_hash <> ?', [$userId, self::hash($currentId)]);
+    }
+
+    /** Encerra todas as sessões de um usuário (conta desativada ou senha redefinida pelo admin). */
+    public function destroyUserSessions(int $userId): int
+    {
+        return $this->db->execute('DELETE FROM sessions WHERE user_id = ?', [$userId]);
+    }
+
+    /** Encerra as sessões de todos os usuários de uma empresa desativada. */
+    public function destroyCompanySessions(int $companyId): int
+    {
+        return $this->db->execute('DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE company_id = ?)', [$companyId]);
+    }
+
+    /**
+     * @return array{0: string, 1: string} limites de última atividade e de criação
+     */
+    private function limits(): array
+    {
+        $now = $this->clock->now();
+
+        return [
+            $this->clock->sql($now->modify("-{$this->idleLifetime} seconds")),
+            $this->clock->sql($now->modify("-{$this->absoluteLifetime} seconds")),
+        ];
+    }
+
+    private static function hash(string $id): string
+    {
+        return hash('sha256', $id);
     }
 }

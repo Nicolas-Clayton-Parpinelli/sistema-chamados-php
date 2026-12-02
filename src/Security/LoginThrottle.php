@@ -6,21 +6,28 @@ namespace App\Security;
 
 use App\Database\Database;
 use App\Support\Clock;
+use DateTimeImmutable;
 
 /**
- * Limita tentativas de login: 5 erros seguidos por e-mail ou 20 por IP, numa janela de 15 minutos,
- * bloqueiam novas tentativas por 15 minutos. Protege contra força bruta sem travar o sistema todo.
+ * Limita tentativas de login erradas numa janela de 15 minutos, com bloqueio de 15 minutos:
+ * - 5 por par e-mail + IP (quem erra a senha da própria conta);
+ * - 20 por IP (alguém testando várias contas);
+ * - 50 por e-mail vindas de qualquer IP (força bruta distribuída). Este último não vale para as
+ *   contas públicas da demonstração, para ninguém conseguir trancá-las para os outros visitantes.
+ * O e-mail nunca é guardado em texto: as chaves usam SHA-256.
  */
 final class LoginThrottle
 {
-    public const MAX_PER_EMAIL = 5;
+    public const MAX_PER_PAIR = 5;
     public const MAX_PER_IP = 20;
+    public const MAX_PER_EMAIL = 50;
     public const WINDOW_SECONDS = 900;
     public const LOCK_SECONDS = 900;
 
     public function __construct(
         private readonly Database $db,
         private readonly Clock $clock,
+        private readonly DemoGuard $demo,
     ) {
     }
 
@@ -29,42 +36,51 @@ final class LoginThrottle
      */
     public function lockedFor(string $email, string $ip): int
     {
-        $now = $this->clock->now()->getTimestamp();
-        $remaining = 0;
-        foreach ($this->keys($email, $ip) as $key => $_) {
-            $until = $this->db->fetchValue('SELECT locked_until FROM login_throttle WHERE throttle_key = ?', [$key]);
-            if (is_string($until)) {
-                $remaining = max($remaining, strtotime($until) - $now);
-            }
+        $keys = array_keys($this->keys($email, $ip));
+        $until = $this->db->fetchValue(
+            'SELECT max(locked_until) FROM login_throttle WHERE throttle_key = ANY (?::text[]) AND locked_until > ?',
+            ['{' . implode(',', $keys) . '}', $this->clock->sql()],
+        );
+
+        if (!is_string($until)) {
+            return 0;
         }
 
-        return max(0, $remaining);
+        return max(0, (new DateTimeImmutable($until))->getTimestamp() - $this->clock->now()->getTimestamp());
     }
 
-    public function hit(string $email, string $ip): void
+    /**
+     * Conta uma tentativa errada. Devolve true quando esta tentativa acabou de causar um bloqueio.
+     */
+    public function hit(string $email, string $ip): bool
     {
-        $now = $this->clock->sql();
-        $windowStart = $this->clock->sql($this->clock->now()->modify('-' . self::WINDOW_SECONDS . ' seconds'));
-        $lockUntil = $this->clock->sql($this->clock->now()->modify('+' . self::LOCK_SECONDS . ' seconds'));
+        $now = $this->clock->now();
+        $windowStart = $this->clock->sql($now->modify('-' . self::WINDOW_SECONDS . ' seconds'));
+        $lockUntil = $this->clock->sql($now->modify('+' . self::LOCK_SECONDS . ' seconds'));
+        $locked = false;
 
         foreach ($this->keys($email, $ip) as $key => $max) {
-            $this->db->execute(
+            $attempts = (int) $this->db->fetchValue(
                 'INSERT INTO login_throttle (throttle_key, attempts, window_start) VALUES (:key, 1, :now)
                  ON CONFLICT (throttle_key) DO UPDATE SET
                     attempts = CASE WHEN login_throttle.window_start < :window THEN 1 ELSE login_throttle.attempts + 1 END,
-                    window_start = CASE WHEN login_throttle.window_start < :window THEN :now ELSE login_throttle.window_start END',
-                ['key' => $key, 'now' => $now, 'window' => $windowStart],
+                    window_start = CASE WHEN login_throttle.window_start < :window THEN :now ELSE login_throttle.window_start END
+                 RETURNING attempts',
+                ['key' => $key, 'now' => $this->clock->sql($now), 'window' => $windowStart],
             );
-            $this->db->execute(
-                'UPDATE login_throttle SET locked_until = ?, attempts = 0 WHERE throttle_key = ? AND attempts >= ?',
-                [$lockUntil, $key, $max],
-            );
+            if ($attempts >= $max) {
+                $this->db->execute('UPDATE login_throttle SET locked_until = ?, attempts = 0 WHERE throttle_key = ?', [$lockUntil, $key]);
+                $locked = true;
+            }
         }
+
+        return $locked;
     }
 
+    /** Login certo zera o contador do par e-mail + IP. */
     public function clear(string $email, string $ip): void
     {
-        $this->db->execute('DELETE FROM login_throttle WHERE throttle_key = ?', ['email:' . $this->hashEmail($email)]);
+        $this->db->execute('DELETE FROM login_throttle WHERE throttle_key = ?', ['pair:' . hash('sha256', self::normalize($email) . '|' . $ip)]);
     }
 
     public function purgeExpired(): int
@@ -80,15 +96,20 @@ final class LoginThrottle
      */
     private function keys(string $email, string $ip): array
     {
-        return [
-            'email:' . $this->hashEmail($email) => self::MAX_PER_EMAIL,
-            'ip:' . $ip => self::MAX_PER_IP,
+        $email = self::normalize($email);
+        $keys = [
+            'pair:' . hash('sha256', $email . '|' . $ip) => self::MAX_PER_PAIR,
+            'ip:' . hash('sha256', $ip) => self::MAX_PER_IP,
         ];
+        if (!$this->demo->protectsEmail($email)) {
+            $keys['email:' . hash('sha256', $email)] = self::MAX_PER_EMAIL;
+        }
+
+        return $keys;
     }
 
-    /** O e-mail não é guardado em texto puro na tabela de controle. */
-    private function hashEmail(string $email): string
+    private static function normalize(string $email): string
     {
-        return hash('sha256', mb_strtolower(trim($email)));
+        return mb_strtolower(trim($email));
     }
 }
