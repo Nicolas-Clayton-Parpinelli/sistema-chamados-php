@@ -121,7 +121,7 @@ Mais detalhes, com o modelo de dados e os diagramas de estado, em [docs/arquitet
 
 ## Qualidade
 
-- **Testes**: mais de 300, com cobertura de linhas acima de 85% conferida no CI (o relatório fica salvo em cada execução):
+- **Testes**: mais de 320, com 92% das linhas cobertas (o CI exige no mínimo 85% e guarda o relatório de cada execução):
   - unitários;
   - de integração contra PostgreSQL real: a disputa pelo aceite com duas conexões, a matriz da `Policy` (perfil × situação × ação, separando 403 de 422), cada índice, `CHECK` e gatilho do banco pelo SQLSTATE, e a atualização de um banco antigo com dados até a migration mais nova;
   - funcionais passando pelo Kernel HTTP, um para cada ação de formulário (`composer test`).
