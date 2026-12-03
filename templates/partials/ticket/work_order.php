@@ -31,6 +31,13 @@ $overdue = $wo->isOverdue($view->now());
             </div>
         <?php endif; ?>
 
+        <?php if ($wo->awaitingDecision() && $view->policy->seeInternalDetails($user)): ?>
+            <div class="alert alert--warning" role="status">
+                <?= icon('alert') ?>
+                <p><strong>Aguardando decisão da equipe.</strong> Quem ficou na OS já concluiu, mas um técnico saiu sem terminar a parte dele. Conclua a OS ou chame um técnico de apoio.</p>
+            </div>
+        <?php endif; ?>
+
         <?= $view->partial('ticket/team', ['workOrder' => $wo]) ?>
 
         <?php if ($view->policy->seeInternalDetails($user)): ?>

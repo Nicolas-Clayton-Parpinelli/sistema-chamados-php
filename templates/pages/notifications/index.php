@@ -9,7 +9,7 @@ $view->share('title', 'Notificações');
         <h1>Notificações</h1>
         <p>Avisos sobre os chamados e ordens de serviço em que você está envolvido.</p>
     </div>
-    <?php if ($view->unreadNotifications > 0): ?>
+    <?php if ($view->unreadNotifications() > 0): ?>
         <div class="page-header__actions">
             <form method="post" action="/notifications/read-all">
                 <?= $view->csrfField() ?>
@@ -31,7 +31,7 @@ $view->share('title', 'Notificações');
                         <?= $view->csrfField() ?>
                         <button class="link-button" type="submit"><?= e($notification->message) ?><?= $notification->isRead ? '' : '<span class="sr-only"> (não lida)</span>' ?></button>
                     </form>
-                    <time datetime="<?= e($notification->createdAt->format(DATE_ATOM)) ?>"><?= e(format_datetime($notification->createdAt)) ?> · <?= e(relative_time($notification->createdAt)) ?></time>
+                    <time datetime="<?= e($notification->createdAt->format(DATE_ATOM)) ?>"><?= e(format_datetime($notification->createdAt)) ?> · <?= e(relative_time($notification->createdAt, $view->now())) ?></time>
                 </div>
             </div>
         <?php endforeach; ?>

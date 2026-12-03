@@ -15,7 +15,7 @@ $title = is_string($pageTitle) ? $pageTitle . ' · ' . $view->appName : $view->a
     <meta name="color-scheme" content="light dark">
     <meta name="robots" content="noindex">
     <title><?= e($title) ?></title>
-    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <link rel="icon" href="<?= e($view->asset('img/favicon.svg')) ?>" type="image/svg+xml">
     <link rel="stylesheet" href="<?= e($view->asset('css/app.css')) ?>">
     <script type="module" src="<?= e($view->asset('js/app.js')) ?>"></script>
 </head>
@@ -37,10 +37,10 @@ $title = is_string($pageTitle) ? $pageTitle . ' · ' . $view->appName : $view->a
             <?php endif; ?>
             <a class="nav__link" href="/notifications"<?= $view->current('/notifications') ?>>
                 <?= icon('bell') ?> Notificações
-                <?php if ($view->unreadNotifications > 0): ?><span class="nav__count"><?= e($view->unreadNotifications) ?></span><?php endif; ?>
+                <?php if ($view->unreadNotifications() > 0): ?><span class="nav__count"><span class="sr-only">(</span><?= e($view->unreadNotifications()) ?><span class="sr-only"> não lidas)</span></span><?php endif; ?>
             </a>
 
-            <?php if ($view->policy->viewReports($user) || $view->policy->manageUsers($user)): ?>
+            <?php if ($view->policy->viewReports($user) || $view->policy->manageUsers($user) || $view->policy->manageCompanies($user)): ?>
                 <p class="nav__label">Gestão</p>
                 <?php if ($view->policy->viewReports($user)): ?>
                     <a class="nav__link" href="/reports"<?= $view->current('/reports') ?>><?= icon('chart') ?> Relatórios</a>
@@ -57,7 +57,7 @@ $title = is_string($pageTitle) ? $pageTitle . ' · ' . $view->appName : $view->a
             <?php endif; ?>
         </nav>
         <div class="sidebar__footer">
-            <a class="avatar" href="/profile" title="Meu perfil" aria-label="Meu perfil"><?= e($user->initials()) ?></a>
+            <a class="avatar" href="/profile" title="Meu perfil"><span aria-hidden="true"><?= e($user->initials()) ?></span><span class="sr-only">Meu perfil</span></a>
             <div class="user-meta">
                 <strong><?= e($user->name) ?></strong>
                 <span><?= e($user->role === Role::Client ? (string) $user->companyName : $user->role->label()) ?></span>
@@ -72,25 +72,25 @@ $title = is_string($pageTitle) ? $pageTitle . ' · ' . $view->appName : $view->a
 
     <div class="main">
         <?php if ($view->demoMode): ?>
-            <div class="demo-banner" role="note"><?= icon('info') ?> Ambiente de demonstração: os dados voltam ao estado inicial uma vez por dia.</div>
+            <aside class="demo-banner" aria-label="Aviso"><?= icon('info') ?> Ambiente de demonstração: os dados voltam ao estado inicial uma vez por dia.</aside>
         <?php endif; ?>
         <?php if ($user !== null): ?>
         <header class="topbar">
             <button class="icon-button menu-toggle" type="button" data-menu-toggle aria-controls="menu-principal" aria-expanded="false" aria-label="Abrir menu"><?= icon('menu') ?></button>
-            <form class="topbar__search" method="get" action="/tickets" role="search">
-                <label class="sr-only" for="busca-global">Buscar chamados</label>
+            <form class="topbar__search" method="get" action="/tickets" role="search" aria-label="Busca rápida de chamados">
+                <label class="sr-only" for="busca-global">Buscar em todos os chamados</label>
                 <?= icon('search') ?>
-                <input class="input" id="busca-global" type="search" name="q" placeholder="Buscar chamado por título ou número (ex.: 42)" autocomplete="off">
-                <input type="hidden" name="status" value="">
+                <input class="input" id="busca-global" type="search" name="q" maxlength="<?= App\Domain\TicketFilters::SEARCH_MAX ?>" placeholder="Buscar chamado por título ou número" autocomplete="off">
+                <input type="hidden" name="status" value="all">
             </form>
             <div class="topbar__actions">
-                <?php if ($view->policy->createTicket($user)): ?>
-                    <a class="btn btn--primary btn--sm" href="/tickets/new"><?= icon('plus') ?> <span>Novo chamado</span></a>
+                <?php if ($view->policy->createTicket($user)->allowed): ?>
+                    <a class="btn btn--primary btn--sm" href="/tickets/new" aria-label="Abrir chamado"><?= icon('plus') ?> <span>Abrir chamado</span></a>
                 <?php endif; ?>
-                <a class="icon-button" href="/notifications" aria-label="Notificações">
+                <?php $unread = $view->unreadNotifications(); ?>
+                <a class="icon-button" href="/notifications" data-notification-link aria-label="<?= e($unread === 0 ? 'Notificações' : 'Notificações: ' . plural($unread, 'não lida', 'não lidas')) ?>">
                     <?= icon('bell') ?>
-                    <span class="icon-button__dot" data-notification-count<?= $view->unreadNotifications === 0 ? ' hidden' : '' ?>><?= e($view->unreadNotifications > 99 ? '99+' : $view->unreadNotifications) ?></span>
-                    <span class="sr-only" data-notification-label><?= e($view->unreadNotifications) ?> notificações não lidas</span>
+                    <span class="icon-button__dot" data-notification-count aria-hidden="true"<?= $unread === 0 ? ' hidden' : '' ?>><?= e($unread > 99 ? '99+' : $unread) ?></span>
                 </a>
             </div>
         </header>

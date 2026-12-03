@@ -44,7 +44,7 @@ $toItems = static function (array $counts, callable $label, callable $tone): arr
     <div class="stat"><span class="stat__icon"><?= icon('ticket') ?></span><div><div class="stat__label">Chamados abertos</div><div class="stat__value"><?= e($summary['created']) ?></div><div class="stat__hint"><?= e($summary['resolved']) ?> resolvidos no período</div></div></div>
     <div class="stat"><span class="stat__icon stat__icon--success"><?= icon('target') ?></span><div><div class="stat__label">OS dentro do prazo</div><div class="stat__value"><?= $summary['sla_rate'] === null ? '—' : e(format_number($summary['sla_rate'], 1)) . '%' ?></div><div class="stat__hint">das OS concluídas</div></div></div>
     <div class="stat"><span class="stat__icon stat__icon--violet"><?= icon('zap') ?></span><div><div class="stat__label">Primeira resposta</div><div class="stat__value"><?= $summary['avg_first_response_minutes'] === null ? '—' : e(format_hours($summary['avg_first_response_minutes'] / 60)) ?></div><div class="stat__hint">média até a triagem</div></div></div>
-    <div class="stat"><span class="stat__icon stat__icon--warning"><?= icon('clock') ?></span><div><div class="stat__label">Tempo de resolução</div><div class="stat__value"><?= e(format_hours($summary['avg_resolution_hours'])) ?></div><div class="stat__hint"><?= e($summary['reopened']) ?> reaberto(s)</div></div></div>
+    <div class="stat"><span class="stat__icon stat__icon--warning"><?= icon('clock') ?></span><div><div class="stat__label">Tempo de resolução</div><div class="stat__value"><?= e(format_hours($summary['avg_resolution_hours'])) ?></div><div class="stat__hint"><?= e(plural((int) $summary['reopened'], 'reaberto', 'reabertos')) ?></div></div></div>
 </section>
 
 <section class="card mb-2">
@@ -69,7 +69,7 @@ $toItems = static function (array $counts, callable $label, callable $tone): arr
 
 <section class="card mt-2">
     <header class="card__header"><h2><?= icon('tool') ?> Desempenho dos técnicos</h2></header>
-    <div class="table-wrap">
+    <div class="table-wrap" tabindex="0" role="region" aria-label="Tabela de desempenho dos técnicos">
         <table class="table">
             <caption class="sr-only">Ordens de serviço por técnico no período</caption>
             <thead>
@@ -100,7 +100,7 @@ $toItems = static function (array $counts, callable $label, callable $tone): arr
 <div class="grid grid--2 mt-2">
     <section class="card">
         <header class="card__header"><h2><?= icon('users') ?> Triagem por atendente</h2></header>
-        <div class="table-wrap">
+        <div class="table-wrap" tabindex="0" role="region" aria-label="Tabela de triagem por atendente">
             <table class="table">
                 <thead><tr><th scope="col">Atendente</th><th scope="col" class="num">Assumidos</th><th scope="col" class="num">1ª resposta</th></tr></thead>
                 <tbody>
@@ -117,7 +117,7 @@ $toItems = static function (array $counts, callable $label, callable $tone): arr
     </section>
     <section class="card">
         <header class="card__header"><h2><?= icon('building') ?> Empresas com mais chamados</h2></header>
-        <div class="table-wrap">
+        <div class="table-wrap" tabindex="0" role="region" aria-label="Tabela de empresas com mais chamados">
             <table class="table">
                 <thead><tr><th scope="col">Empresa</th><th scope="col" class="num">Chamados</th><th scope="col" class="num">Em aberto</th></tr></thead>
                 <tbody>

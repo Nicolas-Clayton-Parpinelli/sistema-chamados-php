@@ -10,7 +10,7 @@ $state = $view->old('state', $company->state ?? 'SP');
 ?>
 <div class="page-header">
     <div>
-        <div class="breadcrumb"><a href="/companies">Empresas</a> <?= icon('chevron-right') ?> <?= $isEdit ? e($company->name) : 'Nova' ?></div>
+        <?= $view->partial('breadcrumb', ['items' => [['Empresas', '/companies'], [$isEdit ? $company->name : 'Nova']]]) ?>
         <h1><?= $isEdit ? 'Editar empresa' : 'Nova empresa' ?></h1>
     </div>
 </div>

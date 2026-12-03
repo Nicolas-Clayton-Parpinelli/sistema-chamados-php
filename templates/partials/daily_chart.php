@@ -7,7 +7,7 @@
  */
 $width = isset($width) && is_int($width) ? $width : 640;
 $height = isset($height) && is_int($height) ? $height : 200;
-$padLeft = 28;
+$padLeft = 34;
 $padBottom = 24;
 $plotH = $height - $padBottom - 8;
 $max = max(1, ...array_map(static fn (array $d): int => max($d['created'], $d['resolved']), $daily));
@@ -39,7 +39,8 @@ $totalResolved = array_sum(array_column($daily, 'resolved'));
                 <rect class="chart__bar--resolved" x="<?= round($x + 1, 1) ?>" y="<?= round(8 + $plotH - $hr, 1) ?>" width="<?= round($barW, 1) ?>" height="<?= round(max($hr, 0), 1) ?>" rx="2"/>
             </g>
             <?php if ($i % $step === 0): ?>
-                <text class="chart__label" x="<?= round($x, 1) ?>" y="<?= $height - 6 ?>" text-anchor="middle"><?= e($label) ?></text>
+                <?php /* No celular só metade das datas aparece (rótulos maiores, sem sobreposição). */ ?>
+                <text class="chart__label<?= ($i / $step) % 2 === 1 ? ' chart__label--minor' : '' ?>" x="<?= round($x, 1) ?>" y="<?= $height - 6 ?>" text-anchor="middle"><?= e($label) ?></text>
             <?php endif; ?>
         <?php endforeach; ?>
     </svg>

@@ -19,7 +19,6 @@ $queueCount = $counts['open'] + $counts['reopened'];
     </div>
     <div class="page-header__actions">
         <a class="btn" href="/tickets?status=queue"><?= icon('inbox') ?> Fila de triagem</a>
-        <a class="btn btn--primary" href="/tickets/new"><?= icon('plus') ?> Abrir chamado</a>
     </div>
 </div>
 
@@ -55,7 +54,7 @@ $queueCount = $counts['open'] + $counts['reopened'];
         <section class="card">
             <header class="card__header">
                 <h2><?= icon('inbox') ?> Fila de triagem</h2>
-                <a class="btn btn--sm btn--ghost" href="/tickets?status=queue">Ver todos <?= icon('arrow-right') ?></a>
+                <a class="btn btn--sm btn--ghost" href="/tickets?status=queue">Ver todos<span class="sr-only"> da fila de triagem</span> <?= icon('arrow-right') ?></a>
             </header>
             <?php if ($queue === []): ?>
                 <?= $view->partial('empty', ['iconName' => 'check-circle', 'title' => 'Fila zerada', 'text' => 'Nenhum chamado esperando triagem. Bom trabalho!']) ?>
@@ -67,7 +66,7 @@ $queueCount = $counts['open'] + $counts['reopened'];
         <section class="card">
             <header class="card__header">
                 <h2><?= icon('user') ?> Chamados com você</h2>
-                <a class="btn btn--sm btn--ghost" href="/tickets?scope=mine">Ver todos <?= icon('arrow-right') ?></a>
+                <a class="btn btn--sm btn--ghost" href="/tickets?scope=mine">Ver todos<span class="sr-only"> os meus chamados</span> <?= icon('arrow-right') ?></a>
             </header>
             <?php if ($mine === []): ?>
                 <?= $view->partial('empty', ['title' => 'Nada com você agora', 'text' => 'Assuma um chamado da fila para começar o atendimento.']) ?>

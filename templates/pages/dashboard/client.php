@@ -12,16 +12,13 @@ $awaitingConfirmation = $counts['resolved'];
         <h1>Olá, <?= e($view->user?->firstName()) ?></h1>
         <p>Acompanhe os chamados de <?= e($view->user?->companyName) ?>.</p>
     </div>
-    <div class="page-header__actions">
-        <a class="btn btn--primary" href="/tickets/new"><?= icon('plus') ?> Abrir chamado</a>
-    </div>
 </div>
 
 <?php if ($awaitingConfirmation > 0): ?>
     <div class="alert alert--info" role="status">
         <?= icon('info') ?>
-        <p><strong><?= e($awaitingConfirmation) ?> chamado(s) resolvido(s) aguardando a sua confirmação.</strong>
-        Confira se o problema foi solucionado e encerre, ou reabra se ainda houver algo errado. <a href="/tickets?status=resolved">Ver chamados resolvidos</a></p>
+        <p><strong><?= e($awaitingConfirmation === 1 ? '1 chamado resolvido aguarda a sua confirmação.' : "{$awaitingConfirmation} chamados resolvidos aguardam a sua confirmação.") ?></strong>
+        Confira se o problema foi solucionado e encerre, ou reabra se ainda houver algo errado. <a class="link-strong" href="/tickets?status=resolved">Ver chamados resolvidos</a></p>
     </div>
 <?php endif; ?>
 

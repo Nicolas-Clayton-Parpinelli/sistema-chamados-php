@@ -27,12 +27,22 @@ if (!function_exists('like_escape')) {
 }
 
 if (!function_exists('icon')) {
-    /** Ícone do sprite SVG (decorativo, escondido de leitores de tela). */
+    /**
+     * Ícone do sprite SVG (decorativo, escondido de leitores de tela). O sprite leva a versão
+     * pelo conteúdo, como os outros arquivos estáticos (cache de 1 ano sem ícone desatualizado).
+     */
     function icon(string $name, string $class = ''): string
     {
+        static $version = null;
+        if ($version === null) {
+            $hash = hash_file('xxh3', __DIR__ . '/../public/assets/img/icons.svg');
+            $version = $hash !== false ? substr($hash, 0, 10) : '0';
+        }
+
         return sprintf(
-            '<svg class="icon %s" aria-hidden="true" focusable="false"><use href="/assets/img/icons.svg#%s"></use></svg>',
+            '<svg class="icon %s" aria-hidden="true" focusable="false"><use href="/assets/img/icons.svg?v=%s#%s"></use></svg>',
             e($class),
+            $version,
             e($name),
         );
     }
@@ -54,9 +64,9 @@ if (!function_exists('format_datetime')) {
 
 if (!function_exists('relative_time')) {
     /** "há 5 min", "em 2 h", "ontem às 14:30"... */
-    function relative_time(DateTimeImmutable $moment, ?DateTimeImmutable $now = null): string
+    /** Tempo relativo ("há 5 min", "em 2 h"). $now vem do relógio da aplicação ($view->now()). */
+    function relative_time(DateTimeImmutable $moment, DateTimeImmutable $now): string
     {
-        $now ??= new DateTimeImmutable('now', new DateTimeZone('UTC'));
         $diff = $now->getTimestamp() - $moment->getTimestamp();
         $future = $diff < 0;
         $seconds = abs($diff);
@@ -73,6 +83,14 @@ if (!function_exists('relative_time')) {
         }
 
         return $future ? "em {$text}" : "há {$text}";
+    }
+}
+
+if (!function_exists('plural')) {
+    /** "1 chamado" / "3 chamados": número + palavra no singular ou plural. */
+    function plural(int $count, string $one, string $many): string
+    {
+        return $count . ' ' . ($count === 1 ? $one : $many);
     }
 }
 

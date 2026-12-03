@@ -2,7 +2,7 @@
 /** @var App\View\View $view */
 /** @var list<App\Domain\User> $users */
 /** @var App\Support\Paginator $paginator */
-/** @var array{search: string, role: string, status: string} $filters */
+/** @var array{search: string, role: App\Domain\Role|null, status: App\Domain\ActivityFilter|null} $filters */
 /** @var array<string, mixed> $query */
 use App\Domain\Role;
 
@@ -19,20 +19,20 @@ $me = $view->user;
 
 <section class="card">
     <form class="filters" method="get" action="/users" role="search">
-        <label class="sr-only" for="u-q">Buscar</label>
+        <label class="sr-only" for="u-q">Buscar usuários</label>
         <input class="input grow" id="u-q" type="search" name="q" value="<?= e($filters['search']) ?>" placeholder="Nome ou e-mail">
         <label class="sr-only" for="u-role">Perfil</label>
         <select class="input" id="u-role" name="role">
             <option value="">Todos os perfis</option>
             <?php foreach (Role::cases() as $role): ?>
-                <option value="<?= e($role->value) ?>"<?= $filters['role'] === $role->value ? ' selected' : '' ?>><?= e($role->label()) ?></option>
+                <option value="<?= e($role->value) ?>"<?= $filters['role'] === $role ? ' selected' : '' ?>><?= e($role->label()) ?></option>
             <?php endforeach; ?>
         </select>
         <label class="sr-only" for="u-status">Situação</label>
         <select class="input" id="u-status" name="status">
             <option value="">Ativos e inativos</option>
-            <option value="active"<?= $filters['status'] === 'active' ? ' selected' : '' ?>>Somente ativos</option>
-            <option value="inactive"<?= $filters['status'] === 'inactive' ? ' selected' : '' ?>>Somente inativos</option>
+            <option value="active"<?= $filters['status'] === App\Domain\ActivityFilter::Active ? ' selected' : '' ?>>Somente ativos</option>
+            <option value="inactive"<?= $filters['status'] === App\Domain\ActivityFilter::Inactive ? ' selected' : '' ?>>Somente inativos</option>
         </select>
         <button class="btn" type="submit"><?= icon('filter') ?> Filtrar</button>
     </form>
@@ -40,7 +40,7 @@ $me = $view->user;
     <?php if ($users === []): ?>
         <?= $view->partial('empty', ['iconName' => 'users', 'title' => 'Nenhum usuário encontrado', 'text' => 'Ajuste os filtros ou cadastre um novo usuário.']) ?>
     <?php else: ?>
-        <div class="table-wrap">
+        <div class="table-wrap" tabindex="0" role="region" aria-label="Tabela de usuários">
             <table class="table">
                 <thead>
                     <tr>

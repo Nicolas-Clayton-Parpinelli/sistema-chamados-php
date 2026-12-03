@@ -33,7 +33,7 @@ $view->share('title', 'Ordens de serviço');
                             <span class="code"><?= e($wo->code()) ?></span>
                             <span><?= icon('building') ?><?= e($wo->companyName) ?></span>
                             <?php if ($wo->address !== null): ?><span><?= icon('map-pin') ?><?= e($wo->address) ?></span><?php endif; ?>
-                            <span class="<?= $wo->isOverdue($view->now()) ? 'text-danger' : '' ?>"><?= icon('clock') ?>prazo <?= e(relative_time($wo->deadlineAt, $view->now())) ?></span>
+                            <?php $late = $wo->isOverdue($view->now()); ?><span class="<?= $late ? 'text-danger' : '' ?>"><?= icon('clock') ?><?= $late ? 'venceu ' : 'prazo ' ?><?= e(relative_time($wo->deadlineAt, $view->now())) ?></span>
                         </div>
                     </div>
                     <div class="list__aside">

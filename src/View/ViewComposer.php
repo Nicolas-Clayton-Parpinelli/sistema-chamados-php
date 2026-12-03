@@ -22,6 +22,9 @@ final class ViewComposer
     {
         $this->view->user = $user;
         $this->view->currentPath = $path;
-        $this->view->unreadNotifications = $user !== null ? $this->notifications->countUnread($user->id) : 0;
+        if ($user !== null) {
+            // Só consulta o banco se a página renderizada mostrar o contador (POST, JSON e downloads não pagam).
+            $this->view->setUnreadLoader(fn (): int => $this->notifications->countUnread($user->id));
+        }
     }
 }

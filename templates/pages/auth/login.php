@@ -8,7 +8,7 @@ $view->share('title', 'Entrar');
     <section class="auth__aside" aria-label="Sobre o sistema">
         <a class="brand" href="/login"><span class="brand__mark"><?= icon('logo') ?></span><span><?= e($view->appName) ?></span></a>
         <div class="auth__pitch">
-            <h1>Do chamado aberto à ordem de serviço concluída, tudo num só lugar.</h1>
+            <p class="auth__headline">Do chamado aberto à ordem de serviço concluída, tudo num só lugar.</p>
             <p>Empresas abrem chamados de TI, a equipe faz a triagem, os técnicos aceitam as ordens de serviço e todo mundo acompanha o andamento em tempo real.</p>
             <ul class="auth__features">
                 <li><?= icon('zap') ?> Triagem e ordens de serviço com prazo por prioridade</li>
@@ -22,12 +22,12 @@ $view->share('title', 'Entrar');
 
     <main class="auth__main" id="conteudo">
         <div class="auth__card">
-            <h2>Entrar</h2>
+            <h1>Entrar</h1>
             <p>Acesse com o e-mail e a senha cadastrados.</p>
 
             <div class="mt-2"><?= $view->partial('flash') ?></div>
 
-            <form class="form" method="post" action="/login" data-login-form data-allow-resubmit>
+            <form class="form" method="post" action="/login" data-login-form>
                 <?= $view->csrfField() ?>
                 <div class="field">
                     <label for="email">E-mail</label>
@@ -42,7 +42,7 @@ $view->share('title', 'Entrar');
 
             <?php if ($demoAccounts !== []): ?>
                 <section class="demo-accounts" aria-labelledby="demo-title">
-                    <h3 id="demo-title">Experimente com uma conta de demonstração</h3>
+                    <h2 id="demo-title">Experimente com uma conta de demonstração</h2>
                     <div class="demo-accounts__grid">
                         <?php foreach ($demoAccounts as $account): ?>
                             <button class="demo-account" type="button" data-demo-email="<?= e($account['email']) ?>" data-demo-password="<?= e((string) $demoPassword) ?>">

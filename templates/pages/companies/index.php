@@ -2,7 +2,7 @@
 /** @var App\View\View $view */
 /** @var list<App\Domain\Company> $companies */
 /** @var App\Support\Paginator $paginator */
-/** @var array{search: string, status: string} $filters */
+/** @var array{search: string, status: App\Domain\ActivityFilter|null} $filters */
 /** @var array<string, mixed> $query */
 $view->share('title', 'Empresas');
 ?>
@@ -16,13 +16,13 @@ $view->share('title', 'Empresas');
 
 <section class="card">
     <form class="filters" method="get" action="/companies" role="search">
-        <label class="sr-only" for="c-q">Buscar</label>
+        <label class="sr-only" for="c-q">Buscar empresas</label>
         <input class="input grow" id="c-q" type="search" name="q" value="<?= e($filters['search']) ?>" placeholder="Nome, e-mail ou CNPJ">
         <label class="sr-only" for="c-status">Situação</label>
         <select class="input" id="c-status" name="status">
             <option value="">Ativas e inativas</option>
-            <option value="active"<?= $filters['status'] === 'active' ? ' selected' : '' ?>>Somente ativas</option>
-            <option value="inactive"<?= $filters['status'] === 'inactive' ? ' selected' : '' ?>>Somente inativas</option>
+            <option value="active"<?= $filters['status'] === App\Domain\ActivityFilter::Active ? ' selected' : '' ?>>Somente ativas</option>
+            <option value="inactive"<?= $filters['status'] === App\Domain\ActivityFilter::Inactive ? ' selected' : '' ?>>Somente inativas</option>
         </select>
         <button class="btn" type="submit"><?= icon('filter') ?> Filtrar</button>
     </form>
@@ -30,7 +30,7 @@ $view->share('title', 'Empresas');
     <?php if ($companies === []): ?>
         <?= $view->partial('empty', ['iconName' => 'building', 'title' => 'Nenhuma empresa encontrada', 'text' => 'Ajuste a busca ou cadastre uma nova empresa.']) ?>
     <?php else: ?>
-        <div class="table-wrap">
+        <div class="table-wrap" tabindex="0" role="region" aria-label="Tabela de empresas">
             <table class="table">
                 <thead>
                     <tr>

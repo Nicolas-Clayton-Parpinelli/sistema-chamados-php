@@ -5,7 +5,7 @@
 /** @var string $message */
 $view->share('title', $title);
 ?>
-<?php if ($view->user === null): ?><div class="guest-shell" id="conteudo"><?php endif; ?>
+<?php if ($view->user === null): ?><main class="guest-shell" id="conteudo"><?php endif; ?>
 <section class="error-page">
     <div>
         <p class="error-page__code"><?= e($status) ?></p>
@@ -16,4 +16,4 @@ $view->share('title', $title);
         </div>
     </div>
 </section>
-<?php if ($view->user === null): ?></div><?php endif; ?>
+<?php if ($view->user === null): ?></main><?php endif; ?>

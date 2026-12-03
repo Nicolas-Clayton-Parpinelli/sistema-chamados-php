@@ -9,15 +9,14 @@ use App\Domain\Priority;
 $editing = $ticket !== null;
 $view->share('title', $editing ? 'Editar chamado' : 'Abrir chamado');
 $user = $view->user;
-$canPriority = !$editing || ($user !== null && $view->policy->changePriority($user, $ticket));
+$canPriority = !$editing || ($user !== null && $view->policy->changePriority($user, $ticket)->allowed);
 $value = static fn (string $field, string $current): string => $view->old($field, $current);
 ?>
 <div class="page-header">
     <div>
-        <div class="breadcrumb">
-            <a href="/tickets">Chamados</a> <?= icon('chevron-right') ?>
-            <?php if ($editing): ?><a href="/tickets/<?= e($ticket->id) ?>"><?= e($ticket->code()) ?></a> <?= icon('chevron-right') ?> Editar<?php else: ?>Novo<?php endif; ?>
-        </div>
+        <?= $view->partial('breadcrumb', ['items' => $editing
+            ? [['Chamados', '/tickets'], [$ticket->code(), '/tickets/' . $ticket->id], ['Editar']]
+            : [['Chamados', '/tickets'], ['Novo']]]) ?>
         <h1><?= $editing ? 'Editar chamado' : 'Abrir chamado' ?></h1>
         <p><?= $editing ? 'Ajuste as informações do chamado. Se já houver técnico na OS, ele será avisado da mudança.' : 'Descreva o problema com o máximo de detalhes. Quanto mais informação, mais rápido o atendimento.' ?></p>
     </div>
@@ -90,8 +89,12 @@ $value = static fn (string $field, string $current): string => $view->old($field
                     <div class="file-drop">
                         <?= icon('paperclip', 'icon--lg') ?>
                         <label for="attachments">Fotos do problema, prints de erro ou arquivos de log</label>
-                        <input id="attachments" type="file" name="attachments[]" multiple accept="<?= e(App\Service\AttachmentService::acceptAttribute()) ?>" data-file-input="attachments-list" aria-describedby="attachments-hint">
-                        <ul class="file-list" id="attachments-list" aria-live="polite"></ul>
+                        <span class="file-picker">
+                            <input id="attachments" type="file" name="attachments[]" multiple accept="<?= e(App\Service\AttachmentService::acceptAttribute()) ?>" data-file-input="attachments-list" aria-describedby="attachments-status attachments-hint">
+                            <span class="btn btn--sm" aria-hidden="true"><?= icon('paperclip') ?> Escolher arquivos</span>
+                        </span>
+                        <span class="text-sm muted" id="attachments-status" data-file-status>Nenhum arquivo escolhido</span>
+                        <ul class="file-list" id="attachments-list"></ul>
                     </div>
                     <p class="field__hint" id="attachments-hint">Até 10 arquivos de 5 MB: imagens, PDF, TXT, ZIP, DOCX ou XLSX.</p>
                 </div>

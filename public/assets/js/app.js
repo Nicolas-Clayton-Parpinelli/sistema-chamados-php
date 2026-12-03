@@ -5,27 +5,63 @@
 
 const POLL_INTERVAL_MS = 60_000;
 
-/** Menu lateral no celular: abre/fecha pelo botão, fecha ao clicar fora ou com Esc. */
+/** Plural simples em português: plural(1, 'arquivo', 'arquivos') → "1 arquivo". */
+const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`;
+
+/**
+ * Menu lateral no celular. Fechado, ele fica fora do Tab (visibility no CSS); aberto, o foco
+ * entra no menu, o Tab circula só dentro dele e Esc/clique fora fecham devolvendo o foco ao botão.
+ */
 function initMobileMenu() {
     const app = document.querySelector('.app');
     const toggle = document.querySelector('[data-menu-toggle]');
-    if (!app || !toggle) {
+    const sidebar = document.getElementById('menu-principal');
+    if (!app || !toggle || !sidebar) {
         return;
     }
-    const setOpen = (open) => {
+    const isOpen = () => app.classList.contains('nav-open');
+    const focusables = () => Array.from(sidebar.querySelectorAll('a[href], button:not([disabled])'));
+    const setOpen = (open, returnFocus = true) => {
         app.classList.toggle('nav-open', open);
         toggle.setAttribute('aria-expanded', String(open));
+        toggle.setAttribute('aria-label', open ? 'Fechar menu' : 'Abrir menu');
+        if (open) {
+            focusables()[0]?.focus();
+        } else if (returnFocus) {
+            toggle.focus();
+        }
     };
-    toggle.addEventListener('click', () => setOpen(!app.classList.contains('nav-open')));
+    toggle.addEventListener('click', () => setOpen(!isOpen()));
     app.addEventListener('click', (event) => {
-        if (app.classList.contains('nav-open') && !event.target.closest('.sidebar, [data-menu-toggle]')) {
-            setOpen(false);
+        if (isOpen() && !event.target.closest('.sidebar, [data-menu-toggle]')) {
+            setOpen(false, false);
         }
     });
     document.addEventListener('keydown', (event) => {
-        if (event.key === 'Escape' && app.classList.contains('nav-open')) {
+        if (!isOpen()) {
+            return;
+        }
+        if (event.key === 'Escape') {
             setOpen(false);
-            toggle.focus();
+            return;
+        }
+        if (event.key === 'Tab') {
+            const items = focusables();
+            const first = items[0];
+            const last = items[items.length - 1];
+            if (event.shiftKey && document.activeElement === first) {
+                event.preventDefault();
+                last.focus();
+            } else if (!event.shiftKey && document.activeElement === last) {
+                event.preventDefault();
+                first.focus();
+            }
+        }
+    });
+    // Voltando para a tela larga com o menu aberto: fecha sem roubar o foco.
+    window.matchMedia('(min-width: 901px)').addEventListener('change', (event) => {
+        if (event.matches && isOpen()) {
+            setOpen(false, false);
         }
     });
 }
@@ -73,12 +109,18 @@ function initFileLists() {
         if (!list) {
             return;
         }
+        const status = input.closest('.file-drop')?.querySelector('[data-file-status]');
         input.addEventListener('change', () => {
             list.replaceChildren(...Array.from(input.files, (file) => {
                 const item = document.createElement('li');
                 item.textContent = `${file.name} (${formatSize(file.size)})`;
                 return item;
             }));
+            if (status) {
+                status.textContent = input.files.length === 0
+                    ? 'Nenhum arquivo escolhido'
+                    : `${plural(input.files.length, 'arquivo escolhido', 'arquivos escolhidos')}`;
+            }
         });
     });
 }
@@ -89,7 +131,7 @@ function initNotificationPolling() {
     if (!badge) {
         return;
     }
-    const label = document.querySelector('[data-notification-label]');
+    const link = document.querySelector('[data-notification-link]');
     const refresh = async () => {
         if (document.hidden) {
             return;
@@ -102,8 +144,8 @@ function initNotificationPolling() {
             const { unread } = await response.json();
             badge.textContent = unread > 99 ? '99+' : String(unread);
             badge.hidden = unread === 0;
-            if (label) {
-                label.textContent = `${unread} notificações não lidas`;
+            if (link) {
+                link.setAttribute('aria-label', unread === 0 ? 'Notificações' : `Notificações: ${plural(unread, 'não lida', 'não lidas')}`);
             }
         } catch {
             // Rede instável: tenta de novo no próximo ciclo.

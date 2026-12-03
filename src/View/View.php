@@ -20,7 +20,12 @@ final class View
 {
     public ?User $user = null;
     public string $currentPath = '/';
-    public int $unreadNotifications = 0;
+    /** @var (\Closure(): int)|null contagem sob demanda: só é consultada se a página mostrar */
+    private ?\Closure $unreadLoader = null;
+    private ?int $unread = null;
+
+    /** @var array<string, string> */
+    private array $assetVersions = [];
 
     /** @var array<string, mixed> */
     private array $shared = [];
@@ -69,7 +74,6 @@ final class View
         return $this->renderFile('partials/' . $template, $data);
     }
 
-
     public function csrfField(): string
     {
         return '<input type="hidden" name="_token" value="' . e($this->csrf->token()) . '">';
@@ -90,15 +94,61 @@ final class View
         return is_array($errors) && isset($errors[$field]) && is_string($errors[$field]) ? $errors[$field] : null;
     }
 
+    /**
+     * @param \Closure(): int $loader
+     */
+    public function setUnreadLoader(\Closure $loader): void
+    {
+        $this->unreadLoader = $loader;
+        $this->unread = null;
+    }
+
+    public function unreadNotifications(): int
+    {
+        return $this->unread ??= $this->unreadLoader !== null ? ($this->unreadLoader)() : 0;
+    }
 
     /**
-     * Atributos de acessibilidade para um campo com possível erro.
+     * Atributos de acessibilidade para um campo: liga a dica (se houver) e o erro ao campo num
+     * único aria-describedby, para o leitor de tela anunciar os dois.
      */
-    public function fieldAttrs(string $field): string
+    public function fieldAttrs(string $field, ?string $hintId = null): string
     {
         $error = $this->error($field);
+        $described = array_filter([$hintId, $error !== null ? $field . '-error' : null]);
+        $attrs = $described !== [] ? ' aria-describedby="' . e(implode(' ', $described)) . '"' : '';
 
-        return $error === null ? '' : ' aria-invalid="true" aria-describedby="' . e($field) . '-error"';
+        return ($error !== null ? ' aria-invalid="true"' : '') . $attrs;
+    }
+
+    /**
+     * Formulários de ação da mesma página (cancelar, reabrir, sair da OS...) repetem nomes de
+     * campo como "reason". O campo oculto _form identifica qual deles voltou com erro: só ele
+     * reabre, recebe o texto digitado de volta e mostra a mensagem.
+     */
+    public function formTag(string $form): string
+    {
+        return '<input type="hidden" name="_form" value="' . e($form) . '">';
+    }
+
+    public function failedForm(string $form): bool
+    {
+        return $this->old('_form') === $form;
+    }
+
+    public function formOld(string $form, string $field): string
+    {
+        return $this->failedForm($form) ? $this->old($field) : '';
+    }
+
+    public function formFieldAttrs(string $form, string $field, ?string $hintId = null): string
+    {
+        return $this->failedForm($form) ? $this->fieldAttrs($field, $hintId) : ($hintId !== null ? ' aria-describedby="' . e($hintId) . '"' : '');
+    }
+
+    public function formFieldError(string $form, string $field): string
+    {
+        return $this->failedForm($form) ? $this->fieldError($field) : '';
     }
 
     public function fieldError(string $field): string
@@ -124,13 +174,22 @@ final class View
         return $messages;
     }
 
-    /** URL de arquivo estático com versão (cache longo e invalidação a cada alteração). */
+    /**
+     * URL de arquivo estático com versão pelo conteúdo: cache de 1 ano no navegador e troca
+     * automática só quando o arquivo muda de verdade (um deploy sem mudança não invalida nada).
+     */
     public function asset(string $path): string
     {
-        $file = $this->publicPath . '/assets/' . ltrim($path, '/');
-        $version = is_file($file) ? substr(md5((string) filemtime($file) . filesize($file)), 0, 8) : '0';
+        $path = ltrim($path, '/');
 
-        return '/assets/' . ltrim($path, '/') . '?v=' . $version;
+        return '/assets/' . $path . '?v=' . ($this->assetVersions[$path] ??= self::fileVersion($this->publicPath . '/assets/' . $path));
+    }
+
+    private static function fileVersion(string $file): string
+    {
+        $hash = is_file($file) ? hash_file('xxh3', $file) : false;
+
+        return $hash !== false ? substr($hash, 0, 10) : '0';
     }
 
     public function isActive(string $prefix): bool
@@ -165,9 +224,6 @@ final class View
 
         return $path . ($query !== '' ? '?' . $query : '');
     }
-
-
-
 
     /**
      * @param array<string, mixed> $data

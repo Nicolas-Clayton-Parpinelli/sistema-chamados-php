@@ -28,7 +28,7 @@ $view->share('title', 'Auditoria');
     <?php if ($logs === []): ?>
         <?= $view->partial('empty', ['iconName' => 'shield', 'title' => 'Nenhum registro', 'text' => 'Os acessos e alterações aparecem aqui.']) ?>
     <?php else: ?>
-        <div class="table-wrap">
+        <div class="table-wrap" tabindex="0" role="region" aria-label="Tabela da auditoria">
             <table class="table">
                 <thead><tr><th scope="col">Quando</th><th scope="col">Evento</th><th scope="col">Usuário</th><th scope="col" class="hide-sm">Detalhes</th><th scope="col" class="hide-sm">IP</th></tr></thead>
                 <tbody>

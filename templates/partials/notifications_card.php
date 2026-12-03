@@ -5,7 +5,7 @@
 <section class="card">
     <header class="card__header">
         <h2><?= icon('bell') ?> Notificações</h2>
-        <a class="btn btn--sm btn--ghost" href="/notifications">Ver todas</a>
+        <a class="btn btn--sm btn--ghost" href="/notifications">Ver todas<span class="sr-only"> as notificações</span> <?= icon('arrow-right') ?></a>
     </header>
     <?php if ($notifications === []): ?>
         <div class="card__body"><p class="muted text-sm mb-0">Você não tem notificações.</p></div>
@@ -18,7 +18,7 @@
                         <?= $view->csrfField() ?>
                         <button class="link-button" type="submit"><?= e($notification->message) ?><?= $notification->isRead ? '' : '<span class="sr-only"> (não lida)</span>' ?></button>
                     </form>
-                    <time datetime="<?= e($notification->createdAt->format(DATE_ATOM)) ?>"><?= e(relative_time($notification->createdAt)) ?></time>
+                    <time datetime="<?= e($notification->createdAt->format(DATE_ATOM)) ?>"><?= e(relative_time($notification->createdAt, $view->now())) ?></time>
                 </div>
             </div>
         <?php endforeach; ?>

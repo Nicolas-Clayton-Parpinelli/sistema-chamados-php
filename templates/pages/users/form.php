@@ -12,7 +12,7 @@ $role = $view->old('role', $editing?->role->value ?? 'attendant');
 ?>
 <div class="page-header">
     <div>
-        <div class="breadcrumb"><a href="/users">Usuários</a> <?= icon('chevron-right') ?> <?= $isEdit ? e($editing->name) : 'Novo' ?></div>
+        <?= $view->partial('breadcrumb', ['items' => [['Usuários', '/users'], [$isEdit ? $editing->name : 'Novo']]]) ?>
         <h1><?= $isEdit ? 'Editar usuário' : 'Novo usuário' ?></h1>
     </div>
 </div>

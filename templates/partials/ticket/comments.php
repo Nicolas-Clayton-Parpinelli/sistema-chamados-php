@@ -22,7 +22,7 @@ assert($user !== null);
                             <div class="comment__head">
                                 <strong><?= e($comment->authorName) ?></strong>
                                 <span class="badge badge--plain badge--neutral"><?= e($comment->authorRole->label()) ?></span>
-                                <?php if ($comment->isInternal): ?><span class="badge badge--warning"><?= icon('lock') ?> Nota interna</span><?php endif; ?>
+                                <?php if ($comment->isInternal): ?><span class="badge badge--plain badge--outline badge--warning"><?= icon('lock') ?> Nota interna</span><?php endif; ?>
                                 <time datetime="<?= e($comment->createdAt->format(DATE_ATOM)) ?>" title="<?= e(format_datetime($comment->createdAt)) ?>"><?= e(relative_time($comment->createdAt, $view->now())) ?></time>
                             </div>
                             <div class="comment__body"><?= e($comment->body) ?></div>
@@ -32,7 +32,7 @@ assert($user !== null);
             </div>
         <?php endif; ?>
 
-        <?php if ($view->policy->comment($user, $ticket)): ?>
+        <?php if ($view->policy->comment($user, $ticket)->allowed): ?>
             <form class="form" method="post" action="/tickets/<?= e($ticket->id) ?>/comments">
                 <?= $view->csrfField() ?>
                 <div class="field">
