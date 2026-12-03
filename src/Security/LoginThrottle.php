@@ -9,7 +9,6 @@ use App\Support\Clock;
 use App\Support\IpRange;
 use DateTimeImmutable;
 
-
 /**
  * Limita tentativas de login erradas numa janela de 15 minutos, com bloqueio de 15 minutos:
  * - 5 por par e-mail + IP (quem erra a senha da própria conta);
