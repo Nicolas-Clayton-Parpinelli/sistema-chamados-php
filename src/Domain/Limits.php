@@ -5,8 +5,9 @@ declare(strict_types=1);
 namespace App\Domain;
 
 /**
- * Limites de tamanho de texto usados na validação e nos atributos dos formulários
- * (uma única fonte, para servidor e HTML nunca divergirem).
+ * Limites do sistema numa fonte só: tamanhos de texto (validação no servidor e atributos
+ * minlength/maxlength dos formulários, que assim nunca divergem), prazos (reabertura, encerramento
+ * automático, retenção de notificações e auditoria) e o tamanho máximo da equipe de uma OS.
  */
 final class Limits
 {

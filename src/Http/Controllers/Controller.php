@@ -13,7 +13,8 @@ use LogicException;
 
 /**
  * Base dos controllers: renderização, redirecionamento e mensagens flash.
- * Os controllers são finos — validação e regras ficam nos serviços.
+ * Os controllers são finos: toda gravação passa por um serviço (validação, Policy e travas ficam lá).
+ * Leituras simples, sem regra além do filtro por perfil, podem ir direto ao repositório.
  */
 abstract class Controller
 {

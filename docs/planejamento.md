@@ -59,7 +59,7 @@ Legenda: ✅ implementado · 🔁 adaptado · ❌ descartado (ou fora do escopo 
 | Item do plano | Situação | Como está no sistema |
 |---|---|---|
 | Criação, aceite, equipe e conclusão de OS | ✅ | Testes automáticos de integração contra PostgreSQL real (`tests/Integration`). |
-| Dois técnicos aceitando ao mesmo tempo | ✅ | `ConcurrencyTest` usa duas conexões de verdade. |
+| Dois técnicos aceitando ao mesmo tempo | ✅ | `ConcurrencyTest` usa duas conexões de verdade: uma segura a OS no meio do aceite, a outra espera, e depois só o primeiro técnico entra. |
 | CSRF, SQL injection, XSS, permissões | ✅ | `tests/Functional` e `SecurityTest`. |
 | Desempenho (tempos de resposta) | 🔁 | Não há teste de carga; as listagens usam índices próprios e a paginação é feita no banco. |
 | Usabilidade e celular | 🔁 | Conferida manualmente e com o axe-core; sem teste automático. |
