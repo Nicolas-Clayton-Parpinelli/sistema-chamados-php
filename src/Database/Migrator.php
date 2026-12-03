@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Database;
 
+use PDOException;
 use RuntimeException;
 
 /**
@@ -12,17 +13,22 @@ use RuntimeException;
  * - Uma transação por arquivo: ou a migration entra inteira, ou nada muda.
  * - Checksum: uma migration já aplicada que for editada depois interrompe a inicialização.
  * - Ordem: uma migration nova com número menor que a última aplicada é recusada (renomeie).
- * - Tempo: sem o limite de 15 s das requisições; cada arquivo espera no máximo
- *   MIGRATION_LOCK_TIMEOUT por travas de tabela, para não ficar preso atrás de uma transação longa.
+ * - Tempo: sem o limite de 15 s das requisições. Cada arquivo espera pouco por travas de tabela
+ *   ($lockTimeout) e tenta de novo algumas vezes: um ALTER TABLE parado na fila da trava segura
+ *   todas as consultas que chegam depois dele, então é melhor desistir rápido e voltar do que
+ *   deixar o site parado esperando uma transação longa.
  */
 final class Migrator
 {
     private const LOCK_ID = 727001;
-    private const MIGRATION_LOCK_TIMEOUT = '30s';
+    private const LOCK_NOT_AVAILABLE = '55P03';
 
     public function __construct(
         private readonly Database $db,
         private readonly string $directory,
+        private readonly string $lockTimeout = '3s',
+        private readonly int $lockAttempts = 5,
+        private readonly int $retryDelayMs = 2000,
     ) {
     }
 
@@ -73,16 +79,8 @@ final class Migrator
 
             $ran = [];
             foreach ($pending as $version => $file) {
-                $sql = (string) file_get_contents($file);
-                $this->db->transaction(function (Database $db) use ($sql, $version, $file): void {
-                    $db->pdo()->exec("SET LOCAL lock_timeout = '" . self::MIGRATION_LOCK_TIMEOUT . "'");
-                    $db->pdo()->exec($sql);
-                    $db->execute(
-                        'INSERT INTO schema_migrations (version, checksum) VALUES (?, ?)',
-                        [$version, hash_file('sha256', $file)],
-                    );
-                });
-                $ran[] = $version;
+                $this->apply((string) $version, $file);
+                $ran[] = (string) $version;
             }
 
             return $ran;
@@ -90,6 +88,32 @@ final class Migrator
             $this->db->execute('SELECT pg_advisory_unlock(?)', [self::LOCK_ID]);
             foreach ($previous as $setting => $value) {
                 $this->db->fetchValue('SELECT set_config(?, ?, false)', [$setting, $value]);
+            }
+        }
+    }
+
+    /** Um arquivo numa transação; se uma trava de tabela não sai a tempo, espera e tenta de novo. */
+    private function apply(string $version, string $file): void
+    {
+        $sql = (string) file_get_contents($file);
+        for ($attempt = 1; ; $attempt++) {
+            try {
+                $this->db->transaction(function (Database $db) use ($sql, $version, $file): void {
+                    $db->fetchValue("SELECT set_config('lock_timeout', ?, true)", [$this->lockTimeout]);
+                    $db->pdo()->exec($sql);
+                    $db->execute(
+                        'INSERT INTO schema_migrations (version, checksum) VALUES (?, ?)',
+                        [$version, hash_file('sha256', $file)],
+                    );
+                });
+
+                return;
+            } catch (PDOException $e) {
+                if ((string) $e->getCode() !== self::LOCK_NOT_AVAILABLE || $attempt >= $this->lockAttempts) {
+                    throw $e;
+                }
+                error_log("[migrate] {$version}: tabela ocupada, nova tentativa {$attempt} de " . ($this->lockAttempts - 1));
+                usleep($this->retryDelayMs * 1000 * $attempt);
             }
         }
     }

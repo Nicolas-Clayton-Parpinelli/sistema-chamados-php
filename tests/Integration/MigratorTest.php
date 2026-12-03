@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Integration;
 
+use App\Database\Database;
 use App\Database\Migrator;
 use RuntimeException;
 
@@ -64,6 +65,31 @@ final class MigratorTest extends IntegrationTestCase
 
         self::assertSame(['001_ok'], array_column($this->db->fetchAll('SELECT version FROM schema_migrations ORDER BY version'), 'version'));
         self::assertNull($this->db->fetchValue("SELECT to_regclass('migrator_test.half')"));
+    }
+
+    public function testBusyTableMakesTheMigrationGiveUpQuicklyAndTryAgainLater(): void
+    {
+        $this->file('001_busy', 'CREATE TABLE busy (id INT);');
+        $this->migrator()->migrate();
+        $this->file('002_alter', 'ALTER TABLE busy ADD COLUMN name TEXT;');
+
+        // Outra transação lendo a tabela: o ALTER TABLE não consegue a trava exclusiva.
+        $other = Database::fromUrl((string) getenv('TEST_DATABASE_URL'));
+        $other->pdo()->beginTransaction();
+        $other->fetchAll('SELECT * FROM migrator_test.busy');
+        $impatient = new Migrator($this->db, $this->dir, lockTimeout: '100ms', lockAttempts: 2, retryDelayMs: 10);
+
+        try {
+            $impatient->migrate();
+            self::fail('Com a tabela ocupada a migration deveria desistir');
+        } catch (\PDOException $e) {
+            self::assertSame('55P03', (string) $e->getCode());
+        }
+        self::assertSame(['001_busy'], array_column($this->db->fetchAll('SELECT version FROM schema_migrations ORDER BY version'), 'version'));
+
+        // Liberada a tabela, a próxima tentativa (o próximo deploy ou o entrypoint) aplica normalmente.
+        $other->pdo()->rollBack();
+        self::assertSame(['002_alter'], $impatient->migrate());
     }
 
     public function testEditedMigrationStopsTheBoot(): void
