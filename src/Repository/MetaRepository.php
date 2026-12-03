@@ -24,13 +24,11 @@ final class MetaRepository
      */
     public function claim(string $key, int $minutes): bool
     {
-        $now = $this->clock->now();
-        $threshold = $this->clock->sql($now->modify("-{$minutes} minutes"));
-        // Leitura barata antes: na imensa maioria das requisições a tarefa não está vencida
-        // e nada é gravado nem travado.
-        if ($this->db->fetchValue('SELECT 1 FROM app_meta WHERE key = ? AND updated_at >= ?', [$key, $threshold]) !== null) {
+        if (!$this->isDue($key, $minutes)) {
             return false;
         }
+        $now = $this->clock->now();
+        $threshold = $this->clock->sql($now->modify("-{$minutes} minutes"));
 
         return $this->db->fetchValue(
             "INSERT INTO app_meta (key, value, updated_at) VALUES (?, 'ok', ?)
@@ -39,6 +37,17 @@ final class MetaRepository
              RETURNING key",
             [$key, $this->clock->sql($now), $threshold],
         ) !== null;
+    }
+
+    /**
+     * Leitura barata, sem transação nem trava: na imensa maioria das requisições a tarefa não
+     * está vencida e não há mais nada a fazer.
+     */
+    public function isDue(string $key, int $minutes): bool
+    {
+        $threshold = $this->clock->sql($this->clock->now()->modify("-{$minutes} minutes"));
+
+        return $this->db->fetchValue('SELECT 1 FROM app_meta WHERE key = ? AND updated_at >= ?', [$key, $threshold]) === null;
     }
 
     /** Registra agora como a última execução (ex.: depois de um reset manual da demonstração). */

@@ -36,7 +36,8 @@ final class DemoService
 
     public function resetIfDue(): bool
     {
-        if (!$this->enabled) {
+        // A conferência fica fora da transação: na requisição comum ela é uma leitura só (sem BEGIN).
+        if (!$this->enabled || !$this->meta->isDue(self::KEY, self::RESET_INTERVAL_HOURS * 60)) {
             return false;
         }
 
