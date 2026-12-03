@@ -11,6 +11,7 @@ use App\Http\Request;
 use App\Http\Response;
 use App\Security\Csrf;
 use App\Security\Session;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Integration\IntegrationTestCase;
 
 /**
@@ -112,20 +113,24 @@ final class HttpTest extends IntegrationTestCase
         self::assertSame('E-mail ou senha incorretos.', $this->service(Session::class)->getFlash('error'));
     }
 
-    public function testEachRoleSeesItsOwnDashboard(): void
+    /**
+     * @return iterable<string, array{Role, string}>
+     */
+    public static function dashboards(): iterable
     {
-        $expectations = [
-            [Role::Admin, 'Fila de triagem'],
-            [Role::Technician, 'Minhas OS em andamento'],
-            [Role::Client, 'Chamados recentes'],
-        ];
-        foreach ($expectations as [$role, $text]) {
-            $this->setUp();
-            $this->loginAs($role);
-            $response = $this->request('GET', '/');
-            self::assertSame(200, $response->status);
-            self::assertStringContainsString($text, $response->body);
-        }
+        yield 'administrador' => [Role::Admin, 'Fila de triagem'];
+        yield 'técnico' => [Role::Technician, 'Minhas OS em andamento'];
+        yield 'cliente' => [Role::Client, 'Chamados recentes'];
+    }
+
+    #[DataProvider('dashboards')]
+    public function testEachRoleSeesItsOwnDashboard(Role $role, string $text): void
+    {
+        $this->loginAs($role);
+        $response = $this->request('GET', '/');
+
+        self::assertSame(200, $response->status);
+        self::assertStringContainsString($text, $response->body);
     }
 
     public function testRoleRestrictedPagesReturn403(): void
@@ -143,9 +148,10 @@ final class HttpTest extends IntegrationTestCase
 
         $response = $this->post('/tickets', $this->ticketInput());
 
+        $id = $this->db->fetchInt('SELECT max(id) FROM tickets');
         self::assertSame(303, $response->status);
-        self::assertSame('/tickets/1', $response->header('Location'));
-        $page = $this->request('GET', '/tickets/1');
+        self::assertSame("/tickets/{$id}", $response->header('Location'));
+        $page = $this->request('GET', "/tickets/{$id}");
         self::assertSame(200, $page->status);
         self::assertStringContainsString('Impressora não imprime', $page->body);
     }
@@ -184,7 +190,7 @@ final class HttpTest extends IntegrationTestCase
         $this->loginAs(Role::Client);
         $this->post('/tickets', $this->ticketInput(['title' => '<script>alert(1)</script> título']));
 
-        $page = $this->request('GET', '/tickets/1');
+        $page = $this->request('GET', '/tickets/' . $this->db->fetchInt('SELECT max(id) FROM tickets'));
 
         self::assertStringNotContainsString('<script>alert(1)</script>', $page->body);
         self::assertStringContainsString('&lt;script&gt;alert(1)&lt;/script&gt;', $page->body);
@@ -193,12 +199,12 @@ final class HttpTest extends IntegrationTestCase
     public function testUnknownRouteAndForeignTicketReturn404(): void
     {
         $owner = $this->user(Role::Client);
-        $this->service(\App\Service\TicketService::class)->open($owner, $this->ticketInput());
+        $foreign = $this->service(\App\Service\TicketService::class)->open($owner, $this->ticketInput());
         $this->loginAs(Role::Client);
 
         self::assertSame(404, $this->request('GET', '/nao-existe')->status);
-        self::assertSame(404, $this->request('GET', '/tickets/1')->status);
-        self::assertSame(405, $this->request('GET', '/tickets/1/assume')->status);
+        self::assertSame(404, $this->request('GET', "/tickets/{$foreign}")->status, 'chamado de outra empresa "não existe"');
+        self::assertSame(405, $this->request('GET', "/tickets/{$foreign}/assume")->status);
     }
 
     public function testNotificationSummaryIsJson(): void
@@ -268,10 +274,10 @@ final class HttpTest extends IntegrationTestCase
     public function testTicketPageShowsOnlyAllowedActions(): void
     {
         $client = $this->user(Role::Client);
-        $this->service(\App\Service\TicketService::class)->open($client, $this->ticketInput());
+        $ticketId = $this->service(\App\Service\TicketService::class)->open($client, $this->ticketInput());
         $this->loginAs(Role::Attendant);
 
-        $page = $this->request('GET', '/tickets/1')->body;
+        $page = $this->request('GET', "/tickets/{$ticketId}")->body;
 
         self::assertStringContainsString('Assumir chamado', $page);
         self::assertStringNotContainsString('Criar ordem de serviço', $page, 'só depois de assumir');
