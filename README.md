@@ -47,15 +47,18 @@ A tela de login tem botões que entram direto com cada perfil. Os dados da demon
 
 ## Regras de negócio
 
-As regras vieram do [planejamento do módulo de OS](docs/planejamento.md) e estão cobertas por testes:
+As regras partiram do planejamento original do TCC (o que foi implementado, adaptado ou descartado está em
+[docs/planejamento.md](docs/planejamento.md)) e estão cobertas por testes:
 
 - **Ciclo de vida do chamado** centralizado numa máquina de estados (`TicketStatus`/`WorkOrderStatus`). Toda mudança passa por `transition()`, que recusa saltos inválidos e também quem tenta agir sobre um estado que já mudou.
 - **Prazo pela prioridade**: alta em 4 h, média em 24 h, baixa em 72 h.
 - **Primeiro a aceitar leva**: toda ação trava o chamado e depois a OS (`SELECT ... FOR UPDATE`, sempre nessa ordem, para não haver deadlock). Se dois técnicos clicarem juntos, só o primeiro entra e o segundo recebe um aviso claro. O banco também garante uma única OS ativa por chamado e um único técnico principal por OS (índices únicos parciais).
 - **Continuidade da equipe**: quem sai fica no histórico da OS com o motivo. Se o principal sai, o apoio mais antigo é promovido. Se ninguém sobra, a OS volta a ficar disponível para todos.
-- **Conclusão por partes**: a OS só termina quando todos os técnicos concluem. Fora do prazo, a justificativa é obrigatória.
-- **Escalonamento**: OS sem técnico há mais de 30 minutos avisa atendentes e administradores. Prazo estourado avisa a equipe da OS e o atendente responsável (uma vez só).
-- **Mudanças no meio do caminho**: chamado editado com OS ativa avisa os técnicos; mudança de prioridade antes do aceite recalcula o prazo da OS. Chamado cancelado cancela a OS e avisa quem estava indo atender.
+- **Conclusão por partes**: a OS só termina quando todos os técnicos concluem. Fora do prazo, a justificativa é obrigatória. Se alguém saiu sem concluir, a OS não fecha sozinha: o atendente decide (conclui com justificativa ou chama outro técnico).
+- **Escalonamento**: OS na fila há mais de 30 minutos (contados de quando entrou na fila, o que recomeça se o último técnico sair) avisa atendentes e administradores. Prazo estourado avisa a equipe da OS e o atendente responsável (uma vez só).
+- **Ninguém fica órfão**: o chamado pode ser transferido entre atendentes. Ao desativar alguém ou trocar o perfil, os chamados dele passam para quem fez a mudança e ele sai das OS em andamento; um gatilho no banco impede o contrário.
+- **Encerramento automático**: chamado resolvido sem resposta do cliente por 7 dias é encerrado, e o cliente é avisado (ainda pode reabrir).
+- **Mudanças no meio do caminho**: a equipe pode editar o chamado também durante o atendimento, e os técnicos da OS são avisados; mudança de prioridade antes do aceite recalcula o prazo da OS. Chamado cancelado cancela a OS e avisa quem estava indo atender.
 - **Reabertura com prazo**: o cliente reabre um chamado resolvido, ou encerrado há até 30 dias. Depois disso, abre um novo.
 - **Integridade no banco**: `CHECK` e gatilhos impedem estados inconsistentes (ex.: chamado em atendimento sem responsável, cancelamento sem motivo, cliente como responsável), mesmo que algum código esqueça uma regra.
 
@@ -100,21 +103,23 @@ Mais detalhes, com o modelo de dados e os diagramas de estado, em [docs/arquitet
 - Senhas com `password_hash` (bcrypt) e rehash automático; mesma mensagem para e-mail inexistente e senha errada.
 - Bloqueio de 15 minutos após 5 erros no mesmo e-mail e IP, 20 erros vindos de um IP ou 50 contra um e-mail (força bruta distribuída). As contas públicas da demonstração não entram no último limite, para ninguém trancá-las para os outros visitantes.
 - Entradas absurdas no login (e-mail acima de 254 caracteres, senha acima de 256 bytes) são recusadas antes de qualquer gravação; na auditoria o e-mail aparece mascarado.
-- Token CSRF conferido em todo `POST`; cookie de sessão `HttpOnly`, `SameSite=Lax` e `Secure`; id de sessão trocado no login.
+- Token CSRF conferido em todo `POST`; cookie de sessão `HttpOnly` e `SameSite=Lax`, e em HTTPS também `Secure` com o prefixo `__Host-`; id de sessão trocado no login. Visitantes anônimos não criam sessão no banco até precisarem dela (login).
+- Trocar a senha exige a senha atual, com o mesmo limite de tentativas do login (quem pegar uma sessão aberta não testa senhas à vontade).
 - Sessões no PostgreSQL guardadas só pelo hash do id, com expiração por inatividade (2 h) e por tempo total (12 h). Trocar a senha encerra as outras sessões; desativar um usuário ou uma empresa encerra as sessões na hora.
-- Autorização em duas camadas: perfil por rota e regras finas na `Policy` (ex.: cliente só vê chamados da própria empresa; quem não pode ver recebe 404).
+- Autorização em duas camadas: perfil por rota e regras finas na `Policy` (ex.: cliente só vê chamados da própria empresa; quem não pode ver recebe 404). Ação proibida para o perfil dá 403 auditado; ação possível mas fora de hora volta com o motivo.
 - Consultas sempre com prepared statements; saída sempre escapada (`e()`).
 - Content Security Policy sem `unsafe-inline`, `X-Frame-Options`, HSTS e `nosniff`. Os gráficos são SVG gerados no servidor, sem scripts de terceiros.
 - Anexos validados pelo conteúdo (`finfo`) e pela extensão, com nome sanitizado. Imagens e PDF abrem no navegador sob uma CSP própria com `sandbox`; os demais tipos são sempre baixados. Quem não pode ver o chamado recebe 404.
-- Auditoria de logins, bloqueios, acessos negados (403), formulários com CSRF inválido e alterações de usuários e empresas.
-- IP real lido de `X-Forwarded-For` só com `TRUST_PROXY=true` (atrás de proxy confiável); sem isso, vale o IP da conexão.
+- Auditoria de logins, bloqueios, acessos negados (403), formulários com CSRF inválido e alterações de usuários e empresas. Eventos que um visitante consegue repetir à vontade entram no máximo uma vez a cada 10 minutos por IP.
+- IP real lido dos cabeçalhos de encaminhamento só com `TRUST_PROXY=true` e só quando a conexão vem de um proxy da lista `TRUSTED_PROXIES`; vale o último endereço que não é de proxy, então um `X-Forwarded-For` inventado pelo cliente não troca o IP.
 
 ## Qualidade
 
-- **Testes**: unitários, de integração contra PostgreSQL real (inclusive concorrência com duas conexões e as restrições do banco) e funcionais passando pelo Kernel HTTP (`composer test`).
+- **Testes**: mais de 170, entre unitários, de integração contra PostgreSQL real (inclusive concorrência com duas conexões e as restrições do banco) e funcionais passando pelo Kernel HTTP (`composer test`). Dois testes impedem que a documentação e o banco fiquem para trás: os diagramas de estado de `docs/arquitetura.md` são comparados com as máquinas de estado do código, e as listas de valores aceitos pelo banco com os enums.
 - **PHPStan nível 8** em `src` e `tests` (`composer analyse`).
 - **PHP-CS-Fixer** com PSR-12 (`composer lint`).
-- **CI no GitHub Actions**: estilo, análise estática, testes com cobertura e build da imagem Docker com teste de fumaça.
+- **CI no GitHub Actions**: validação do `composer.json` e auditoria de dependências, estilo, análise estática, testes em ordem aleatória com cobertura mínima e build da imagem Docker com teste de fumaça. O Render só publica depois que o CI passa.
+- **Acessibilidade**: navegação por teclado (menu do celular prende o foco, contorno de foco visível e em alto contraste), contraste AA nos dois temas, erros ligados aos campos e conferência com o axe-core.
 
 ## Como rodar
 
@@ -149,7 +154,8 @@ TEST_DATABASE_URL=postgres://usuario:senha@127.0.0.1:5432/chamados_test composer
 
 ### Rotina de manutenção
 
-O escalonamento, os alertas de atraso e a limpeza rodam sozinhos depois que a resposta é enviada ao navegador (no máximo a cada 5 minutos), sem atrasar ninguém.
+O escalonamento, os alertas de atraso, o encerramento automático e a limpeza rodam sozinhos depois de uma requisição (no máximo a cada 5 minutos).
+A página já foi enviada inteira antes disso: o PHP comprime a resposta e manda o tamanho exato, então o navegador não espera a rotina.
 Em servidor próprio, também dá para agendar no cron:
 
 ```
@@ -166,24 +172,51 @@ Ao subir, o container aplica as migrations e, no modo demonstração, recria os 
 | `DATABASE_URL` | Conexão com o PostgreSQL (`postgres://usuario:senha@host:5432/banco?sslmode=require`) |
 | `APP_ENV` | `production` desliga as mensagens de erro detalhadas |
 | `DEMO_MODE` | `true` mostra as contas de exemplo e reinicia os dados diariamente |
+| `APP_DEBUG` | `true` mostra o erro detalhado; ignorado quando `APP_ENV=production` |
+| `APP_NAME` / `APP_TIMEZONE` | Nome exibido e fuso das telas (padrão `America/Sao_Paulo`; o banco guarda em UTC) |
 | `TRUST_PROXY` | `true` atrás do proxy do Render, para ler o IP real e o HTTPS (padrão `false`) |
+| `TRUSTED_PROXIES` / `CLIENT_IP_HEADER` | Faixas dos proxies confiáveis (padrão: redes privadas) e, se a borda informar, o cabeçalho com o IP do cliente |
 | `SESSION_LIFETIME` / `SESSION_ABSOLUTE_LIFETIME` | Expiração da sessão por inatividade e tempo máximo desde o login, em segundos |
 | `MAX_UPLOAD_BYTES` | Limite por anexo (padrão 5 MB; 1 MB na demonstração) |
 | `TICKETS_PER_HOUR` | Chamados que cada usuário pode abrir por hora (padrão 30; 10 na demonstração) |
+
+A configuração do serviço está descrita em [`render.yaml`](render.yaml): imagem Docker, verificação de saúde em
+`/health` e publicação só depois que o CI passa.
+
+### Produção sem demonstração
+
+Com `DEMO_MODE=false` o banco começa vazio. Crie o primeiro administrador (a senha é pedida no terminal, sem eco)
+e entre com ele para cadastrar empresas e usuários:
+
+```bash
+php bin/console migrate
+php bin/console admin:create "Maria Silva" maria@empresa.com.br
+```
+
+No Render, o comando roda pelo Shell do serviço. `demo:seed` (apaga tudo e recria os dados de exemplo) só roda com
+`DEMO_MODE=true`, ou com `--force` fora de produção.
+
+## Operação
+
+- **Saúde**: `GET /health` responde `200` com o banco acessível e `503` sem ele; é o que o Render usa para decidir se a versão nova pode entrar no ar.
+- **Logs**: cada requisição sai no log do Render com o IP do cliente, o tempo de resposta e o `X-Request-Id`. Num erro interno, o mesmo código aparece na tela para o usuário e na linha do erro no log.
+- **Backup**: o plano gratuito do Supabase não faz backup automático. Para guardar uma cópia, use `pg_dump` com a conexão direta do banco (`pg_dump "$DATABASE_URL" -Fc -f chamados.dump`) e restaure com `pg_restore`.
+- **Voltar uma versão**: no Render, "Rollback" volta o código, mas não desfaz migrations (elas só avançam). Voltar para antes de uma migration que muda a estrutura exige restaurar a cópia do banco feita antes do deploy. A 005, por exemplo, muda a chave da equipe da OS, e o código anterior a ela não funciona com o banco novo. Por isso: `pg_dump` antes de publicar uma migration.
+- **Supabase pausado**: projetos gratuitos sem uso por uma semana são pausados. O `/health` passa a responder `503` e o projeto volta pelo painel do Supabase ("Restore project").
 
 ## Decisões técnicas
 
 - **PostgreSQL**: índices únicos parciais garantem regras no próprio banco, e o `FOR UPDATE` resolve a disputa pelo aceite da OS.
 - **Anexos e sessões no banco**: o disco do plano gratuito do Render é apagado a cada deploy, então nada fica só no sistema de arquivos.
 - **Relógio injetável (`Clock`)**: é a única fonte de "agora" (inclusive para as sessões). Prazos, atrasos e escalonamento são testados com o tempo congelado, sem esperar horas de verdade.
-- **Tarefas depois da resposta**: manutenção e reset da demonstração rodam em `Kernel::terminate()`, depois que a página já foi entregue.
+- **Tarefas depois da resposta**: manutenção e reset da demonstração rodam em `Kernel::terminate()`, depois que a página foi enviada inteira (com tamanho exato), sem precisar de fila ou cron no plano gratuito.
 - **Sem framework e sem dependências em produção**: o `vendor` de produção é só o autoload do Composer.
 
 ## Histórico
 
 A primeira versão foi o meu TCC do Técnico em Manutenção e Suporte em Informática (ETEC de Araçatuba), em 2025,
 feita em PHP com MySQL. Em 2026 o projeto foi reescrito do zero, com arquitetura em camadas, PostgreSQL, testes
-automatizados, novo design e deploy na nuvem. O planejamento original das regras está em [docs/planejamento.md](docs/planejamento.md).
+automatizados, novo design e deploy na nuvem. O que veio do planejamento original e o que mudou está em [docs/planejamento.md](docs/planejamento.md).
 A evolução do mesmo tema em Python é o SupportOS (Flask).
 
 Desenvolvido com apoio de IA; defini os requisitos e as regras, testei e estudei o código a fundo.

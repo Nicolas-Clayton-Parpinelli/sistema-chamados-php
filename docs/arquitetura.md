@@ -4,27 +4,46 @@
 
 | Camada | Onde | Responsabilidade |
 |---|---|---|
-| Entrada HTTP | `public/index.php`, `src/Http/Kernel.php` | Monta a requisição, inicia a sessão, confere CSRF, login e perfil da rota, converte exceções em respostas (HTML ou JSON) e aplica os cabeçalhos de segurança. Depois da resposta enviada, `terminate()` roda a manutenção e o reset da demonstração. |
+| Entrada HTTP | `public/index.php`, `src/Http/Kernel.php` | Monta a requisição, inicia a sessão (só quando a página precisa dela), confere CSRF, login e perfil da rota, converte exceções em respostas (HTML ou JSON) e aplica os cabeçalhos de segurança. Depois da resposta enviada, `terminate()` roda a manutenção e o reset da demonstração. |
 | Rotas | `src/Http/Routes.php` | Mapa de URLs para controllers, com o perfil exigido em cada rota. |
-| Controllers | `src/Http/Controllers` | Finos: leem a requisição, chamam um serviço e escolhem a resposta. |
-| Consultas | `src/Service/TicketQueryService.php` | Leituras das telas (listagem e detalhe do chamado, montado em `TicketDetails`), separadas dos casos de uso que gravam. |
-| Serviços | `src/Service` | Casos de uso. Numa transação: travam o chamado e depois a OS, conferem a permissão na `Policy`, mudam o estado por `transition()` e registram evento e notificações. |
-| Autorização | `src/Security/Policy.php` | Todas as regras de "quem pode fazer o quê". As telas usam os mesmos métodos para decidir quais botões mostrar. |
+| Controllers | `src/Http/Controllers` | Finos: leem a requisição, montam os filtros tipados (`TicketFilters`, `WorkOrderFilters`), chamam um serviço e escolhem a resposta. |
+| Consultas | `src/Service/TicketQueryService.php` | Leituras das telas (listagem em `TicketList`, detalhe em `TicketDetails`), separadas dos casos de uso que gravam. Leituras não abrem transação nem travam linhas. |
+| Serviços | `src/Service` | Casos de uso que gravam. Numa transação: travam o chamado e depois a OS, conferem a permissão na `Policy`, mudam o estado por `transition()` e registram evento e notificações. |
+| Autorização | `src/Security/Policy.php` | Todas as regras de "quem pode fazer o quê". Cada ação devolve uma `Decision` (veja abaixo); as telas usam as mesmas decisões para mostrar só os botões possíveis. |
 | Repositórios | `src/Repository` | SQL com prepared statements. A visibilidade por perfil fica no próprio `WHERE`. |
-| Domínio | `src/Domain` | Enums (status, prioridade, categoria, perfil, tipos de evento, notificação e auditoria), `Limits` (tamanhos usados no servidor e no HTML) e objetos de leitura imutáveis. |
+| Domínio | `src/Domain` | Enums (situações, prioridade, categoria, perfil, tipos de evento, notificação e auditoria), filtros de listagem, `Limits` (tamanhos e prazos usados no servidor e no HTML) e objetos de leitura imutáveis. |
 | Templates | `templates/` | PHP puro com escape (`e()`) em toda saída. |
 
-Exceções usadas como sinal entre as camadas (todas herdam de `App\Exception\AppException`, que informa o status HTTP):
+### Decisões da Policy
 
-| Exceção | Resposta HTML | Resposta JSON |
+`Policy` responde de dois jeitos diferentes, porque "não é seu papel" e "agora não dá" pedem respostas diferentes:
+
+| Decisão | Quando | Resposta |
+|---|---|---|
+| `Decision::forbid()` | O perfil nunca pode fazer isso (cliente tentando assumir um chamado). | 403, registrado na auditoria. |
+| `Decision::invalid('motivo')` | O perfil pode, mas não neste momento (chamado já assumido por outra pessoa, OS já aceita). | Volta à tela com o motivo exato ("Este chamado já está com Marina."). |
+| `Decision::allow()` | Pode. | A ação segue. |
+
+### Exceções e respostas
+
+Todas herdam de `App\Exception\AppException`, que informa o status HTTP.
+
+| Situação | Resposta HTML | Resposta JSON |
 |---|---|---|
 | `ValidationException` | Volta ao formulário com os erros por campo e o que foi digitado. | 422 com `errors` |
-| `BusinessRuleException` | Volta à página anterior com a mensagem da regra violada. | 422 |
-| `AuthorizationException` | 403 (e registro na auditoria) | 403 |
-| `NotFoundException` | 404 (também usada quando o usuário não pode ver o registro) | 404 |
+| `BusinessRuleException` em POST | Volta à página anterior com a mensagem e o que foi digitado. O formulário de ação que falhou (campo oculto `_form`) reabre sozinho. | 422 |
+| `BusinessRuleException` em GET | Página de aviso com status 422 (nunca redireciona para a própria URL). | 422 |
+| `AuthorizationException` | 403, com registro na auditoria | 403 |
+| `NotFoundException` | 404 (também quando o usuário não pode ver o registro) | 404 |
 | `MethodNotAllowedException` | 405 | 405 |
+| Formulário sem token CSRF válido | 419 ("Sessão expirada"), com registro na auditoria | 419 |
+| Rota protegida sem login | Redireciona para `/login` | 401 |
 
-Violação de índice único no banco (`23505`, duas pessoas fazendo a mesma coisa ao mesmo tempo) vira `BusinessRuleException` com uma mensagem amigável.
+Erros do PostgreSQL que vêm de duas pessoas agindo ao mesmo tempo viram `BusinessRuleException` com uma mensagem amigável:
+`23505` (índice único, por exemplo uma segunda OS ativa) e `55P03` (a linha ficou travada por outra transação além do `lock_timeout`).
+
+Eventos que qualquer visitante consegue provocar (CSRF inválido, acesso negado) entram na auditoria no máximo uma vez a cada
+10 minutos por ação e IP, para um robô não encher a tabela.
 
 ## Modelo de dados
 
@@ -34,57 +53,117 @@ erDiagram
     companies ||--o{ tickets : abre
     users ||--o{ tickets : "abre / é responsável"
     tickets ||--o{ work_orders : gera
-    work_orders ||--o{ work_order_technicians : equipe
+    work_orders ||--o{ work_order_technicians : "equipe (com histórico)"
     users ||--o{ work_order_technicians : participa
     tickets ||--o{ ticket_comments : conversa
     tickets ||--o{ attachments : anexos
     tickets ||--o{ ticket_events : "linha do tempo"
+    work_orders ||--o{ ticket_events : "eventos da OS"
     users ||--o{ notifications : recebe
     users ||--o{ audit_logs : registra
 ```
 
-Garantias no próprio banco:
+Ficam fora do diagrama as tabelas de infraestrutura: `sessions` (sessões no banco, ligadas a `users`),
+`login_throttle` (limite de tentativas), `app_meta` (última manutenção e último reset) e `schema_migrations`.
 
-- `users_company_matches_role`: usuário cliente sempre tem empresa e a equipe interna nunca tem.
-- `work_orders_one_active_per_ticket`: índice único parcial, com no máximo uma OS disponível ou em andamento por chamado.
-- `work_order_one_primary`: índice único parcial, com no máximo um técnico principal por OS.
-- `CHECK` em todos os campos de status, prioridade e categoria.
-- `CHECK` de coerência: cancelado tem motivo e data; resolvido e encerrado têm data; chamado em atendimento tem responsável; OS aceita, concluída ou cancelada tem as datas correspondentes; prazo depois da criação.
-- Gatilhos `tickets_check_roles` e `work_order_technicians_check_roles`: o responsável do chamado é atendente ou administrador, e membro de OS é técnico.
-- Colunas geradas `priority_rank` e `is_finished` para as listagens ordenarem por índice.
-- RLS ligado em todas as tabelas, sem acesso para os papéis públicos do Supabase (a aplicação conecta direto no PostgreSQL).
+`work_order_technicians` guarda o histórico da equipe: cada entrada de um técnico numa OS é uma linha (com `id` próprio).
+Quem sai fica com `status = 'left'`, data e motivo; se a mesma pessoa voltar, ganha uma linha nova.
+
+Garantias no próprio banco (valem mesmo que algum código esqueça uma regra):
+
+- **Unicidade**: no máximo uma OS ativa por chamado (`work_orders_one_active_per_ticket`), um técnico principal
+  entre os membros que não saíram (`work_order_one_primary`) e uma participação atual por técnico em cada OS.
+- **Valores conhecidos**: `CHECK` em situação, prioridade, categoria, perfil, papel e situação na equipe, tipo de evento e tipo
+  de notificação. O teste `SchemaSyncTest` compara essas listas com os enums do PHP.
+- **Coerência**: cancelado tem motivo e data; resolvido e encerrado têm data e solução; chamado em atendimento tem
+  responsável; OS aceita, concluída ou cancelada tem as datas correspondentes; OS disponível sabe desde quando
+  (`available_since`); datas em ordem (criação ≤ aceite ≤ conclusão, entrada ≤ saída); título não vazio; UF válida;
+  tamanho e hash dos anexos conferem com o conteúdo.
+- **Evento da OS certa**: `ticket_events` referencia `(work_order_id, ticket_id)` juntos, então um evento não pode
+  apontar para a OS de outro chamado.
+- **Perfis** (gatilhos): o responsável do chamado é atendente ou administrador, um cliente só abre chamado para a própria empresa e membro de OS é técnico.
+  A conferência trava a linha do usuário (`FOR SHARE`), para uma troca de perfil não passar no meio.
+  `users_check_responsibilities` impede desativar ou trocar o perfil de quem ainda é responsável por chamado em
+  atendimento ou tem parte pendente em OS (a aplicação transfere tudo antes; o gatilho é a rede de segurança).
+- **Índices** para as telas: colunas geradas `priority_rank`, `is_finished` e `is_active` deixam as listagens ordenarem por índice.
+- **Supabase**: RLS ligado em todas as tabelas e funções sem `EXECUTE` para os papéis públicos (`anon`, `authenticated`).
+  A aplicação conecta direto no PostgreSQL e não usa a API REST do Supabase.
 
 ## Ciclo de vida do chamado
 
+Os nomes dentro do diagrama são os valores de `App\Domain\TicketStatus`. O teste `DocsTest` confere que as setas
+são exatamente as de `allowedTransitions()`, então o diagrama não fica desatualizado em silêncio.
+
 ```mermaid
 stateDiagram-v2
-    [*] --> Aberto
-    Aberto --> EmTriagem: atendente assume
-    Reaberto --> EmTriagem: atendente assume
-    EmTriagem --> AguardandoTecnico: cria OS
-    EmTriagem --> Resolvido: resolve sem visita
-    AguardandoTecnico --> EmAtendimento: técnico aceita
-    EmAtendimento --> AguardandoTecnico: último técnico sai
-    EmAtendimento --> EmTriagem: OS cancelada
-    EmAtendimento --> Resolvido: todos concluem
-    Resolvido --> Encerrado: cliente confirma
-    Resolvido --> Reaberto: cliente reabre
-    Encerrado --> Reaberto: cliente reabre
-    Aberto --> Cancelado
-    EmTriagem --> Cancelado
-    AguardandoTecnico --> Cancelado
-    EmAtendimento --> Cancelado
+    state "Aberto" as open
+    state "Reaberto" as reopened
+    state "Em triagem" as assumed
+    state "Aguardando técnico" as awaiting_technician
+    state "Em atendimento" as in_progress
+    state "Resolvido" as resolved
+    state "Encerrado" as closed
+    state "Cancelado" as cancelled
+
+    [*] --> open
+    open --> assumed: atendente assume
+    reopened --> assumed: atendente assume
+    open --> cancelled: cancela (cliente ou equipe)
+    reopened --> cancelled: cancela (cliente ou equipe)
+    assumed --> awaiting_technician: cria OS
+    assumed --> resolved: resolve sem visita
+    assumed --> cancelled: cancela (cliente ou equipe)
+    awaiting_technician --> in_progress: técnico aceita
+    awaiting_technician --> assumed: OS cancelada antes do aceite
+    awaiting_technician --> cancelled: cancela (cliente ou equipe)
+    in_progress --> resolved: equipe conclui a OS
+    in_progress --> awaiting_technician: último técnico sai
+    in_progress --> assumed: OS cancelada
+    in_progress --> cancelled: cancela (técnicos avisados na hora)
+    resolved --> closed: cliente confirma, equipe encerra ou 7 dias sem resposta
+    resolved --> reopened: cliente reabre
+    closed --> reopened: cliente reabre (até 30 dias)
 ```
 
-As transições permitidas ficam em `App\Domain\TicketStatus::allowedTransitions()` e são impostas por
-`TicketRepository::transition()`: o `UPDATE` só acontece se o chamado ainda estiver no estado de origem.
+As transições são impostas por `TicketRepository::transition()`: o `UPDATE` só acontece se o chamado ainda estiver
+no estado de origem (compare-and-set), então duas ações simultâneas não conseguem aplicar a mesma mudança.
+A transferência de responsável não muda a situação; fica registrada como evento `ticket.transferred`.
+
+## Ciclo de vida da OS
+
+```mermaid
+stateDiagram-v2
+    state "Disponível" as available
+    state "Em andamento" as in_progress
+    state "Concluída" as completed
+    state "Cancelada" as cancelled
+
+    [*] --> available: atendente cria (prazo pela prioridade)
+    available --> in_progress: primeiro técnico aceita
+    available --> cancelled: equipe cancela
+    in_progress --> completed: todos concluem (ou a equipe conclui)
+    in_progress --> available: último técnico sai ou é removido
+    in_progress --> cancelled: equipe cancela
+```
+
+Dentro de "Em andamento", a equipe muda sem mudar a situação da OS:
+
+- O principal (ou a equipe de atendimento) chama apoio, até 5 técnicos.
+- Se o principal sai, o apoio mais antigo é promovido.
+- Quando todos os que ficaram concluíram a própria parte, a OS se conclui sozinha e o chamado fica resolvido com os relatórios como solução.
+- Se alguém **saiu sem concluir** e todos os que ficaram já concluíram, a OS **não** se conclui sozinha, porque a parte de
+  quem saiu pode ter ficado por fazer. Ela fica "aguardando decisão" e o atendente é avisado: ele conclui com uma
+  justificativa ou chama outro técnico.
 
 ## Ordem das travas
 
 Todo caso de uso que mexe em chamado e OS trava **primeiro o chamado e depois a OS**. Como a ordem é sempre a
 mesma, duas ações simultâneas nunca esperam uma pela outra em ordem cruzada (sem deadlock). Mesmo assim,
-`Database::transaction()` repete a transação até 3 vezes se o PostgreSQL acusar deadlock ou falha de serialização,
-e as conexões têm `lock_timeout` (5 s) e `statement_timeout` (15 s).
+`Database::transaction()` faz até 3 tentativas (a original e mais 2) se o PostgreSQL acusar deadlock ou falha de
+serialização, e as conexões da aplicação têm `lock_timeout` de 5 s e `statement_timeout` de 15 s.
+
+O limite de chamados por hora usa uma trava consultiva por usuário (`pg_advisory_xact_lock`) dentro da transação de
+abertura: dois envios simultâneos não passam juntos pelo limite.
 
 ## Aceite da OS sem disputa
 
@@ -96,28 +175,41 @@ sequenceDiagram
     A->>DB: BEGIN; trava o chamado e a OS 7 (FOR UPDATE)
     B->>DB: BEGIN; FOR UPDATE no mesmo chamado (espera a trava)
     A->>DB: status = in_progress, A vira principal; COMMIT
-    DB-->>B: linha liberada, status = in_progress
-    B->>DB: ROLLBACK ("Esta OS já foi aceita por outro técnico")
+    DB-->>B: linha liberada; relê a OS já com A na equipe
+    B->>DB: ROLLBACK ("Esta OS não está mais disponível: outro técnico aceitou primeiro.")
 ```
 
 ## Rotina de manutenção
 
-`MaintenanceService` roda pelo comando `php bin/console maintenance:run` ou sozinha depois das requisições
-(`Kernel::terminate()`), no máximo a cada 5 minutos. A reserva de execução é atômica (`INSERT ... ON CONFLICT ... WHERE`),
-e cada alerta é marcado com um `UPDATE` condicional: só quem conseguiu marcar cria o evento e as notificações,
-dentro da mesma transação.
+`MaintenanceService` roda pelo comando `php bin/console maintenance:run` ou depois das requisições
+(`Kernel::terminate()`), no máximo a cada 5 minutos. A conferência "já está na hora?" é só uma leitura; quando está,
+a reserva é atômica (`INSERT ... ON CONFLICT ... WHERE`) e só uma requisição ganha. Cada alerta é marcado com um
+`UPDATE` condicional: só quem conseguiu marcar cria o evento e as notificações, na mesma transação.
 
-1. OS disponível há mais de 30 minutos: avisa atendentes e administradores uma vez (`escalated_at`).
-2. OS com prazo estourado: avisa a equipe e o atendente responsável uma vez (`overdue_notified_at`).
-3. Limpeza: notificações lidas com mais de 90 dias, auditoria com mais de 1 ano, travas de login e sessões expiradas.
+1. OS disponível há mais de 30 minutos, contados de quando ela **entrou na fila** (`available_since`, que recomeça
+   quando o último técnico sai): avisa atendentes e administradores uma vez por entrada na fila.
+2. OS com prazo estourado: avisa a equipe e o atendente responsável uma vez.
+3. Chamado resolvido sem resposta do cliente por 7 dias: encerrado automaticamente, com aviso ao cliente (que ainda pode reabrir por 30 dias).
+4. Limpeza: notificações lidas com mais de 90 dias, auditoria com mais de 1 ano, travas de login e sessões expiradas.
+
+A página é enviada inteira antes dessas tarefas: o PHP comprime a resposta e manda o tamanho exato
+(`Content-Length`), então o navegador termina de carregar sem esperar a manutenção, mesmo no Apache com mod_php
+(que não tem `fastcgi_finish_request()`).
+
+## Migrations
+
+`bin/console migrate` (chamado pelo `entrypoint` do container a cada inicialização) aplica os arquivos de
+`database/migrations` em ordem, cada um na sua transação. Uma trava consultiva faz a segunda instância esperar a
+primeira; uma migration já aplicada que for editada, ou uma nova com número menor que a última aplicada, interrompe a
+inicialização com uma mensagem clara. Nenhuma migration é editada depois de publicada: correções viram um arquivo novo.
 
 ## Testes
 
 | Suíte | O que cobre |
 |---|---|
-| `tests/Unit` | CNPJ, validação, máquina de estados, prazos, roteador, contêiner, helpers e respostas HTTP. |
-| `tests/Integration` | Fluxos completos contra PostgreSQL real: chamado, OS e equipe, anexos, login e bloqueio, sessões, manutenção, administração, demonstração e relatórios. `ConcurrencyTest` abre uma segunda conexão que segura a trava e confere que o banco recusa estados inconsistentes. |
-| `tests/Functional` | Requisições passando pelo Kernel: cabeçalhos de segurança, CSRF, auditoria de 403, respostas JSON, redirecionamentos, perfis, escape de HTML e 404/405. |
+| `tests/Unit` | CNPJ, validação, máquina de estados, prazos, roteador, contêiner, helpers, compressão da resposta e IP do cliente atrás de proxy. |
+| `tests/Integration` | Fluxos completos contra PostgreSQL real: chamado, OS e equipe, transferência e liberação de responsabilidades, anexos, login e bloqueio, sessões, manutenção, administração, demonstração, relatórios, migrations e a sincronia entre enums e `CHECK`s. `ConcurrencyTest` abre uma segunda conexão que segura a trava e confere que o banco recusa estados inconsistentes. |
+| `tests/Functional` | Requisições passando pelo Kernel: cabeçalhos de segurança, CSRF, auditoria de 403, 403 × 422, respostas JSON, redirecionamentos, formulários que voltam preenchidos, perfis, escape de HTML e 404/405. |
 
 Os testes de integração usam `Tests\Support\FrozenClock` (relógio parado, injetado no lugar do `SystemClock`)
-e avançam o tempo com `travel('+5 hours')`, para testar prazos e escalonamento sem depender do horário real.
+e avançam o tempo com `travel('+5 hours')`, para testar prazos, escalonamento e encerramento automático sem depender do horário real.
