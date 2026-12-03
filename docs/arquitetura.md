@@ -4,7 +4,7 @@
 
 | Camada | Onde | Responsabilidade |
 |---|---|---|
-| Entrada HTTP | `public/index.php`, `src/Http/Kernel.php` | Monta a requisição, inicia a sessão (só quando a página precisa dela), confere CSRF, login e perfil da rota, converte exceções em respostas (HTML ou JSON) e aplica os cabeçalhos de segurança. Depois da resposta enviada, `terminate()` roda a manutenção e o reset da demonstração. |
+| Entrada HTTP | `public/index.php`, `src/Http/Kernel.php` | Monta a requisição, inicia a sessão (uma sessão vazia, de visitante que só abriu páginas, não é gravada no banco; o destino depois do login vai na URL, em `?next=`), confere CSRF, login e perfil da rota, converte exceções em respostas (HTML ou JSON) e aplica os cabeçalhos de segurança. Depois da resposta enviada, `terminate()` roda a manutenção e o reset da demonstração. |
 | Rotas | `src/Http/Routes.php` | Mapa de URLs para controllers, com o perfil exigido em cada rota. |
 | Controllers | `src/Http/Controllers` | Finos: leem a requisição, montam os filtros tipados (`TicketFilters`, `WorkOrderFilters`) e escolhem a resposta. **Toda gravação passa por um serviço.** Leituras simples (listas de OS, usuários, empresas, notificações, relatórios e painel) vão direto ao repositório, porque não têm regra além do filtro por perfil, que já fica no `WHERE`. |
 | Consultas | `src/Service/TicketQueryService.php`, `src/Service/TicketAccess.php` | Leituras do chamado que juntam várias consultas e escondem o que é interno (listagem em `TicketList`, detalhe em `TicketDetails`). `TicketAccess` é o único lugar que decide se um chamado existe para alguém (404 para quem não pode vê-lo), usado também pelos casos de uso, pelas OS e pelos anexos. Leituras não abrem transação nem travam linhas. |
@@ -80,13 +80,15 @@ Garantias no próprio banco (valem mesmo que algum código esqueça uma regra):
 - **Valores conhecidos**: `CHECK` em situação, prioridade, categoria, perfil, papel e situação na equipe, tipo de evento e tipo
   de notificação. O teste `SchemaSyncTest` compara essas listas com os enums do PHP.
 - **Coerência**: cancelado tem motivo e data; resolvido e encerrado têm data e solução; chamado em atendimento tem
-  responsável; OS aceita, concluída ou cancelada tem as datas correspondentes; OS disponível sabe desde quando
+  responsável e chamado aberto não tem; OS em andamento tem pelo menos um técnico na equipe (gatilho conferido no fim
+  da transação); motivo de atraso só em parte concluída; OS aceita, concluída ou cancelada tem as datas correspondentes; OS disponível sabe desde quando
   (`available_since`); datas em ordem (criação ≤ aceite ≤ conclusão, entrada ≤ saída); título não vazio; UF válida;
   tamanho e hash dos anexos conferem com o conteúdo.
 - **Evento da OS certa**: `ticket_events` referencia `(work_order_id, ticket_id)` juntos, então um evento não pode
   apontar para a OS de outro chamado.
 - **Perfis** (gatilhos): o responsável do chamado é atendente ou administrador ativo, quem cria a OS é da equipe de atendimento (`work_orders_check_roles`), um cliente só abre chamado para a própria empresa (`tickets_check_opener`) e membro de OS é técnico ativo.
   A conferência trava a linha do usuário (`FOR SHARE`), para uma troca de perfil não passar no meio.
+  `users_check_company_change` impede trocar a empresa de um cliente com chamado em andamento.
   `users_check_responsibilities` impede desativar ou trocar o perfil de quem ainda é responsável por chamado em
   atendimento ou resolvido esperando o cliente, ou tem parte pendente em OS (a aplicação transfere tudo antes; o
   gatilho é a rede de segurança). O teste `SchemaRulesTest` confere cada índice, `CHECK` e gatilho pelo SQLSTATE.
@@ -143,7 +145,7 @@ stateDiagram-v2
     state "Concluída" as completed
     state "Cancelada" as cancelled
 
-    [*] --> available: atendente cria (prazo pela prioridade)
+    [*] --> available: atendente ou administrador cria (prazo pela prioridade)
     available --> in_progress: primeiro técnico aceita
     available --> cancelled: equipe cancela
     in_progress --> completed: todos concluem (ou a equipe conclui)
@@ -199,7 +201,9 @@ a reserva é atômica (`INSERT ... ON CONFLICT ... WHERE`) e só uma requisiçã
    quando o último técnico sai): avisa atendentes e administradores uma vez por entrada na fila.
 2. OS com prazo estourado: avisa a equipe e o atendente responsável uma vez.
 3. Chamado resolvido sem resposta do cliente por 7 dias: encerrado automaticamente, com aviso ao cliente (que ainda pode reabrir por 30 dias).
-4. Limpeza: notificações lidas com mais de 90 dias, auditoria com mais de 1 ano, travas de login e sessões expiradas.
+4. Limpeza: notificações lidas com mais de 90 dias (e qualquer notificação com mais de 1 ano), auditoria com mais de 1 ano,
+   travas de login e sessões expiradas. Em lotes de 5 mil linhas por rodada: depois de um período parado, a limpeza
+   se espalha pelas próximas rodadas em vez de virar um DELETE enorme.
 
 A página é enviada inteira antes dessas tarefas: o PHP comprime a resposta e manda o tamanho exato
 (`Content-Length`), então o navegador termina de carregar sem esperar a manutenção, mesmo no Apache com mod_php
@@ -212,6 +216,9 @@ A página é enviada inteira antes dessas tarefas: o PHP comprime a resposta e m
 primeira; uma migration já aplicada que for editada, ou uma nova com número menor que a última aplicada, interrompe a
 inicialização com uma mensagem clara. Nenhuma migration é editada depois de publicada: correções viram um arquivo novo.
 
+Cada arquivo espera no máximo 3 s por uma trava de tabela e tenta de novo até 5 vezes: um `ALTER TABLE` parado na fila
+da trava seguraria todas as consultas que chegam depois dele, então é melhor desistir rápido e voltar.
+
 O `migrate` sai com **75** quando o banco ainda não aceita conexões (SQLSTATE da classe 08, servidor iniciando,
 conexões esgotadas) e com **1** em qualquer outro erro. O `entrypoint` só tenta de novo no 75; senha errada,
 migration alterada ou configuração inválida param o container na primeira tentativa.
@@ -219,7 +226,9 @@ migration alterada ou configuração inválida param o container na primeira ten
 Regra para migrations novas (**expandir antes de contrair**): durante o deploy, a instância nova aplica a migration
 enquanto a antiga ainda atende. Cada migration precisa funcionar com o código anterior: só cria tabelas, colunas,
 índices e regras que ele também respeita. Remover ou renomear vai numa migration seguinte, quando nenhum código em
-produção usa mais aquilo. A 006 segue a regra; a 005, de antes dela, não (muda a chave da equipe da OS).
+produção usa mais aquilo. A 006, a 007 e a 008 seguem a regra; a 005, de antes dela, não (muda a chave da equipe da OS).
+Fica para uma migration de contração o `CHECK` "reaberto não tem responsável": a versão anterior do código ainda
+mantinha o responsável ao reabrir.
 
 ## Testes
 
