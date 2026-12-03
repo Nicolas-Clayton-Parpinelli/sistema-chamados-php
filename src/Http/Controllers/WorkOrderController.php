@@ -108,7 +108,7 @@ final class WorkOrderController extends Controller
     {
         $outcome = $this->service->leave($this->user(), $request->paramInt('id'), $request->input('reason'));
 
-        return $this->redirect('/work-orders?tab=mine', 'Você saiu da OS e o atendente foi avisado. ' . self::outcomeMessage($outcome));
+        return $this->redirect(WorkOrderTab::Mine->url(), 'Você saiu da OS e o atendente foi avisado. ' . self::outcomeMessage($outcome));
     }
 
     public function complete(Request $request): Response

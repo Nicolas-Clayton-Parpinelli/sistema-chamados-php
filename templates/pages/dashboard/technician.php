@@ -4,6 +4,8 @@
 /** @var list<App\Domain\WorkOrder> $available */
 /** @var array{id: int, name: string, assignments: int, completed: int, active: int, left: int, avg_hours: ?float, on_time_rate: ?float}|null $performance */
 /** @var list<App\Domain\Notification> $notifications */
+use App\Domain\WorkOrderTab;
+
 $view->share('title', 'Painel');
 $overdueCount = count(array_filter($mine, static fn (App\Domain\WorkOrder $wo): bool => $wo->isOverdue($view->now())));
 ?>
@@ -13,16 +15,16 @@ $overdueCount = count(array_filter($mine, static fn (App\Domain\WorkOrder $wo): 
         <p>Suas ordens de serviço em andamento e as que estão esperando um técnico.</p>
     </div>
     <div class="page-header__actions">
-        <a class="btn btn--primary" href="/work-orders"><?= icon('clipboard') ?> OS disponíveis</a>
+        <a class="btn btn--primary" href="<?= e(WorkOrderTab::Available->url()) ?>"><?= icon('clipboard') ?> OS disponíveis</a>
     </div>
 </div>
 
 <section class="stats" aria-label="Indicadores">
-    <a class="stat" href="/work-orders?tab=mine">
+    <a class="stat" href="<?= e(WorkOrderTab::Mine->url()) ?>">
         <span class="stat__icon"><?= icon('tool') ?></span>
         <div><div class="stat__label">Minhas OS em andamento</div><div class="stat__value"><?= e(count($mine)) ?></div></div>
     </a>
-    <a class="stat" href="/work-orders">
+    <a class="stat" href="<?= e(WorkOrderTab::Available->url()) ?>">
         <span class="stat__icon stat__icon--warning"><?= icon('hourglass') ?></span>
         <div><div class="stat__label">Disponíveis para aceitar</div><div class="stat__value"><?= e(count($available)) ?></div></div>
     </a>
@@ -54,7 +56,7 @@ $overdueCount = count(array_filter($mine, static fn (App\Domain\WorkOrder $wo): 
         <section class="card">
             <header class="card__header">
                 <h2><?= icon('hourglass') ?> Aguardando técnico</h2>
-                <a class="btn btn--sm btn--ghost" href="/work-orders">Ver todas <?= icon('arrow-right') ?></a>
+                <a class="btn btn--sm btn--ghost" href="<?= e(WorkOrderTab::Available->url()) ?>">Ver todas <?= icon('arrow-right') ?></a>
             </header>
             <?php if ($available === []): ?>
                 <?= $view->partial('empty', ['iconName' => 'check-circle', 'title' => 'Nenhuma OS disponível', 'text' => 'Quando uma OS for criada, você recebe uma notificação.']) ?>
