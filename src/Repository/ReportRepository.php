@@ -48,8 +48,8 @@ final class ReportRepository
         $sla = $this->db->fetchOne(
             "SELECT COUNT(*) FILTER (WHERE w.completed_at <= w.deadline_at) AS on_time, COUNT(*) AS total
              FROM work_orders w JOIN tickets t ON t.id = w.ticket_id
-             WHERE w.status = '" . WorkOrderStatus::Completed->value . "' AND w.completed_at >= :since{$company}",
-            $params,
+             WHERE w.status = :completed AND w.completed_at >= :since{$company}",
+            $params + ['completed' => WorkOrderStatus::Completed->value],
         ) ?? [];
 
         $currentParams = $companyId !== null ? ['company' => $companyId] : [];

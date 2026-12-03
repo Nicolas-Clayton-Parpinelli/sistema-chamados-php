@@ -63,9 +63,10 @@ function initMobileMenu() {
             }
         }
     });
-    // Voltando para a tela larga com o menu aberto: fecha sem roubar o foco.
-    window.matchMedia('(min-width: 901px)').addEventListener('change', (event) => {
-        if (event.matches && isOpen()) {
+    // Voltando para a tela larga com o menu aberto: fecha sem roubar o foco. O ponto de quebra
+    // fica só no CSS; aqui basta ver se o botão do menu sumiu (display: none no desktop).
+    window.addEventListener('resize', () => {
+        if (isOpen() && toggle.offsetParent === null) {
             setOpen(false, false);
         }
     });
@@ -135,7 +136,7 @@ function initFileLists() {
             if (status) {
                 status.textContent = input.files.length === 0
                     ? 'Nenhum arquivo escolhido'
-                    : `${plural(input.files.length, 'arquivo escolhido', 'arquivos escolhidos')}`;
+                    : plural(input.files.length, 'arquivo escolhido', 'arquivos escolhidos');
             }
         });
     });
