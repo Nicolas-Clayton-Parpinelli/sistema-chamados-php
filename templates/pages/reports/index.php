@@ -49,7 +49,7 @@ $toItems = static function (array $counts, callable $label, callable $tone): arr
 
 <section class="card mb-2">
     <header class="card__header"><h2><?= icon('chart') ?> Abertos × resolvidos por dia</h2></header>
-    <div class="card__body"><?= $view->partial('daily_chart', ['daily' => $daily, 'width' => 1100, 'height' => 260]) ?></div>
+    <div class="card__body"><?= $view->partial('daily_chart', ['daily' => $daily, 'large' => true]) ?></div>
 </section>
 
 <div class="grid grid--3">

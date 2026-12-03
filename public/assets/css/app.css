@@ -43,12 +43,23 @@
     --avatar-bg: #2f3c66;
     --avatar-text: #dfe5ff;
     --overlay: rgba(10, 15, 29, .45);
+    --sidebar-count-bg: rgba(255, 255, 255, .12);
+
+    /* Gráfico: duas séries com cores conferidas para daltonismo (ΔE ≥ 23 em deuteranopia). */
+    --chart-created: var(--primary);
+    --chart-resolved: var(--success);
+    --chart-height: 180px;
+
+    /* Impressão: papel branco, texto preto, bordas cinza. */
+    --print-bg: #ffffff;
+    --print-text: #000000;
+    --print-border: #999999;
 
     --success: #12744a;   --success-soft: #e3f5ec;
     --warning: #9a5b00;   --warning-soft: #fdf1dc;
     --danger: #c22f3a;    --danger-soft: #fde8ea;
     --info: #0f6aa6;      --info-soft: #e2f1fb;
-    --violet: #6b3fc2;    --violet-soft: #efe8fd;
+    --violet: #7f31c4;    --violet-soft: #efe8fd;
     --rose: #a51c62;      --rose-soft: #fce7f1;
     --neutral: #4a5568;   --neutral-soft: #edf0f5;
 
@@ -87,8 +98,10 @@
         --success: #4cc38a;   --success-soft: #13301f;
         --warning: #f0b450;   --warning-soft: #33270f;
         --danger: #ff7a84;    --danger-soft: #3a1820;
-        --info: #5cb6f2;      --info-soft: #10283b;
+        --info: #3bb0e3;      --info-soft: #10283b;
         --violet: #b597ff;    --violet-soft: #271c45;
+        /* O verde do tema escuro é claro demais para barra: um tom abaixo, mesma família. */
+        --chart-resolved: #3db37c;
         --rose: #ff8ac4;      --rose-soft: #3a1428;
         --neutral: #b6bfd6;   --neutral-soft: #232c45;
         --shadow: 0 1px 3px rgba(0, 0, 0, .4);
@@ -228,7 +241,7 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 1.25rem 0; }
     min-width: 22px;
     padding: 0 .4rem;
     border-radius: 999px;
-    background: rgba(255, 255, 255, .12);
+    background: var(--sidebar-count-bg);
     color: var(--sidebar-strong);
     font-size: .75rem;
     text-align: center;
@@ -404,6 +417,8 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 1.25rem 0; }
 .ticket-layout__actions { grid-area: actions; }
 .ticket-layout__main { grid-area: main; }
 .ticket-layout__aside { grid-area: aside; }
+/* Sem ações disponíveis (chamado encerrado, cliente olhando um cancelado...): duas áreas só. */
+.ticket-layout--no-actions { grid-template-areas: "main aside"; grid-template-rows: auto; }
 .stack > * + * { margin-top: 1.25rem; }
 
 /* ---- Indicadores ------------------------------------------------------- */
@@ -724,16 +739,31 @@ select.input {
 .attachment span { color: var(--text-3); font-size: .75rem; }
 
 /* ---- Gráficos (SVG gerado no servidor) --------------------------------- */
-.chart { width: 100%; height: auto; overflow: visible; }
-.chart__grid { stroke: var(--border); stroke-width: 1; }
-.chart__label { fill: var(--text-3); font-size: 11px; font-family: var(--font); }
-.chart__bar--created { fill: var(--primary); }
-.chart__bar--resolved { fill: var(--success); }
-.legend { display: flex; gap: 1rem; font-size: .78rem; color: var(--text-2); }
+.chart-figure { margin: 0; }
+/* Eixo e datas em HTML (letra de tamanho fixo); só as barras no SVG, que estica na largura. */
+.chart { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: var(--chart-height) auto; column-gap: .6rem; padding-top: .5rem; }
+.chart--lg { --chart-height: 240px; }
+.chart__y { display: flex; flex-direction: column; justify-content: space-between; min-width: 1.5em; text-align: right; font-size: .75rem; line-height: 1; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.chart__y span:first-child { transform: translateY(-50%); }
+.chart__y span:last-child { transform: translateY(50%); }
+.chart__plot { width: 100%; height: 100%; overflow: visible; }
+.chart__grid { stroke: var(--border); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.chart__grid--base { stroke: var(--border-strong); }
+.chart__hit { fill: transparent; }
+.chart__day:hover .chart__hit { fill: var(--surface-2); }
+.chart__bar--created { fill: var(--chart-created); }
+.chart__bar--resolved { fill: var(--chart-resolved); }
+.chart__x { grid-column: 2; display: flex; margin-top: .45rem; font-size: .75rem; line-height: 1.2; color: var(--text-3); font-variant-numeric: tabular-nums; }
+/* Cada dia é uma fatia igual; a data centraliza na fatia mesmo quando é mais larga que ela. */
+.chart__x span { flex: 1 1 0; min-width: 0; display: flex; justify-content: center; white-space: nowrap; }
+.chart-table { margin-top: .75rem; font-size: .8125rem; }
+.chart-table summary { cursor: pointer; color: var(--primary-text); width: fit-content; }
+.chart-table .table { margin-top: .5rem; }
+.legend { display: flex; flex-wrap: wrap; gap: 1rem; margin-top: .75rem; font-size: .78rem; color: var(--text-2); }
 .legend span { display: inline-flex; align-items: center; gap: .35rem; }
 .legend i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
-.legend .created { background: var(--primary); }
-.legend .resolved { background: var(--success); }
+.legend .created { background: var(--chart-created); }
+.legend .resolved { background: var(--chart-resolved); }
 
 .bars { list-style: none; margin: 0; padding: 0; display: grid; gap: .7rem; }
 .bars li { display: grid; grid-template-columns: 150px 1fr 40px; align-items: center; gap: .75rem; font-size: .85rem; }
@@ -842,6 +872,7 @@ td > .btn, .inline-form .btn { vertical-align: middle; }
        leitura = ordem visual); no desktop as áreas do grid o levam para a coluna da direita. */
     .grid--sidebar { grid-template-columns: minmax(0, 1fr); }
     .ticket-layout { grid-template-areas: "actions" "main" "aside"; }
+    .ticket-layout--no-actions { grid-template-areas: "main" "aside"; }
 }
 
 @media (max-width: 900px) {
@@ -893,9 +924,9 @@ td > .btn, .inline-form .btn { vertical-align: middle; }
     .page-header__actions .btn { flex: 1; }
     .demo-accounts__grid { grid-template-columns: minmax(0, 1fr); }
     .list__title { white-space: normal; }
-    /* Gráfico: viewBox encolhe o texto; rótulos maiores e só metade das datas. */
-    .chart__label { font-size: 20px; }
-    .chart__label--minor { display: none; }
+    /* Gráfico: só metade das datas cabe sem encostar uma na outra (a fatia do dia continua lá). */
+    .chart { --chart-height: 150px; }
+    .chart__date--minor { visibility: hidden; }
 }
 
 /* Alvos de toque de pelo menos 44 px para quem atende em campo: telas estreitas ou qualquer tela
@@ -917,13 +948,14 @@ td > .btn, .inline-form .btn { vertical-align: middle; }
 /* Impressão: só os dados do chamado, a conversa e a linha do tempo. */
 @media print {
     .sidebar, .topbar, .demo-banner, .skip-link, .actions-panel, .action, .filters, .tabs,
-    .pagination, .page-header__actions, form, .file-picker, .alert form { display: none !important; }
+    .pagination, .page-header__actions, form, .file-picker, .alert form, .ticket-layout__actions,
+    .chart-table { display: none !important; }
     .main { margin: 0; }
     .content { padding: 0; max-width: none; }
-    body { background: #fff; color: #000; font-size: 11pt; }
-    .card, .stat { box-shadow: none; border-color: #999; break-inside: avoid; }
+    body { background: var(--print-bg); color: var(--print-text); font-size: 11pt; }
+    .card, .stat { box-shadow: none; border-color: var(--print-border); break-inside: avoid; }
     .grid--sidebar { grid-template-columns: minmax(0, 1fr); }
-    .ticket-layout { grid-template-areas: "main" "aside"; }
+    .ticket-layout, .ticket-layout--no-actions { grid-template-areas: "main" "aside"; grid-template-rows: auto; }
     a { color: inherit; text-decoration: none; }
     .badge { border: 1px solid currentColor; }
 }
