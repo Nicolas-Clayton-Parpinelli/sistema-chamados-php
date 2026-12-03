@@ -43,6 +43,8 @@ final class ClientIpTest extends TestCase
         yield 'IPv6 dentro' => ['fd00::/8', 'fd12:3456::1', true];
         yield 'IPv4 contra faixa IPv6' => ['fd00::/8', '10.0.0.1', false];
         yield 'máscara inválida' => ['10.0.0.0/40', '10.0.0.1', false];
+        yield 'máscara que não é número' => ['10.0.0.0/abc', '8.8.8.8', false];
+        yield 'máscara vazia' => ['10.0.0.0/', '8.8.8.8', false];
         yield 'texto qualquer' => ['10.0.0.0/8', 'não é ip', false];
     }
 

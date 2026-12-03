@@ -58,8 +58,8 @@ final class TicketFilters
     {
         return array_filter([
             'status' => $this->status->value,
-            'priority' => $this->priority?->value ?? '',
-            'category' => $this->category?->value ?? '',
+            'priority' => $this->priority->value ?? '',
+            'category' => $this->category->value ?? '',
             'q' => $this->search,
             'scope' => $this->mine ? 'mine' : '',
             'company' => $this->companyId ?? 0,

@@ -25,13 +25,18 @@ final class IpRange
 
     public static function contains(string $range, string $ip): bool
     {
-        [$subnet, $bits] = str_contains($range, '/') ? explode('/', $range, 2) : [$range, null];
+        $slash = strpos($range, '/');
+        $subnet = $slash === false ? $range : substr($range, 0, $slash);
+        $bits = $slash === false ? null : substr($range, $slash + 1);
         $ipBin = @inet_pton($ip);
         $subnetBin = @inet_pton($subnet);
         if ($ipBin === false || $subnetBin === false || strlen($ipBin) !== strlen($subnetBin)) {
             return false;
         }
         $maxBits = strlen($ipBin) * 8;
+        if ($bits !== null && !ctype_digit($bits)) {
+            return false; // "10.0.0.0/abc" viraria /0 (todos os IPs) com um cast ingênuo
+        }
         $bits = $bits === null ? $maxBits : (int) $bits;
         if ($bits < 0 || $bits > $maxBits) {
             return false;
