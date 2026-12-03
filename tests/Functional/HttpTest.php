@@ -352,6 +352,49 @@ final class HttpTest extends IntegrationTestCase
         self::assertStringContainsString('aria-describedby="reopen-hint reason-error"', $page);
     }
 
+    public function testAttachmentRevalidationAnswers304WithoutTheContent(): void
+    {
+        $client = $this->user(Role::Client);
+        $ticketId = $this->service(\App\Service\TicketService::class)->open($client, $this->ticketInput());
+        $this->db->execute(
+            "INSERT INTO attachments (ticket_id, uploaded_by, original_name, mime_type, size_bytes, sha256, content, created_at)
+             VALUES (?, ?, 'log.txt', 'text/plain', 3, encode(sha256('abc'::bytea), 'hex'), 'abc'::bytea, now())",
+            [$ticketId, $client->id],
+        );
+        $attachmentId = $this->db->fetchInt('SELECT id FROM attachments WHERE ticket_id = ?', [$ticketId]);
+        $this->post('/login', ['email' => $client->email, 'password' => 'Senha123']);
+
+        $first = $this->request('GET', "/attachments/{$attachmentId}");
+        $etag = (string) $first->header('ETag');
+        self::assertSame(200, $first->status);
+        self::assertSame('abc', $first->body);
+        self::assertSame('private, max-age=3600', $first->header('Cache-Control'));
+
+        $again = $this->request('GET', "/attachments/{$attachmentId}", [], ['if-none-match' => $etag]);
+        self::assertSame(304, $again->status);
+        self::assertSame('', $again->body);
+        self::assertSame($etag, $again->header('ETag'));
+
+        // A permissão é conferida a cada revalidação: quem não vê o chamado não recebe nem o 304.
+        $this->post('/logout');
+        $this->loginAs(Role::Client);
+        self::assertSame(404, $this->request('GET', "/attachments/{$attachmentId}", [], ['if-none-match' => $etag])->status);
+    }
+
+    public function testDeniedAccessIsAuditedOncePerPersonEvenBehindTheSameIp(): void
+    {
+        // Duas pessoas da mesma empresa (mesmo IP) batendo em página proibida: cada uma tem o seu registro.
+        $this->loginAs(Role::Attendant);
+        self::assertSame(403, $this->request('GET', '/users')->status);
+        self::assertSame(403, $this->request('GET', '/users')->status);
+        $this->post('/logout');
+        $this->loginAs(Role::Attendant);
+        self::assertSame(403, $this->request('GET', '/users')->status);
+
+        self::assertSame(2, $this->countRows('audit_logs', "action = 'access.denied'"));
+        self::assertSame(2, $this->countRows('audit_logs', "action = 'access.denied' AND user_id IS NOT NULL"));
+    }
+
     public function testAnonymousNoiseIsAuditedOncePerWindow(): void
     {
         for ($i = 0; $i < 5; $i++) {

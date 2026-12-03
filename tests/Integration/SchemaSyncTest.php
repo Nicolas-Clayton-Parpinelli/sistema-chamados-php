@@ -39,6 +39,25 @@ final class SchemaSyncTest extends IntegrationTestCase
         yield 'tipo de notificação' => ['notifications_type_known', NotificationType::class];
     }
 
+    public function testEveryForeignKeyHasAnIndexStartingWithItsColumn(): void
+    {
+        // Sem índice, apagar ou atualizar a linha referenciada varre a tabela inteira (e trava mais
+        // do que deveria). Índice parcial só serve se o filtro for "coluna IS NOT NULL".
+        $missing = $this->db->fetchAll(
+            "SELECT c.conrelid::regclass::text || '.' || c.conname AS fk
+             FROM pg_constraint c
+             WHERE c.contype = 'f' AND c.connamespace = 'public'::regnamespace
+               AND NOT EXISTS (
+                   SELECT 1 FROM pg_index i
+                   WHERE i.indrelid = c.conrelid AND i.indkey[0] = c.conkey[1]
+                     AND (i.indpred IS NULL OR pg_get_expr(i.indpred, i.indrelid) LIKE '%IS NOT NULL%')
+               )
+             ORDER BY 1",
+        );
+
+        self::assertSame([], array_column($missing, 'fk'));
+    }
+
     /**
      * @param class-string<\BackedEnum> $enum
      */

@@ -78,6 +78,32 @@ final class MaintenanceTest extends IntegrationTestCase
         self::assertSame(0, $maintenance->run()['auto_closed'], 'não repete');
     }
 
+    public function testClientReplyRestartsTheAutoCloseCountdown(): void
+    {
+        $client = $this->user(Role::Client);
+        $attendant = $this->user(Role::Attendant);
+        $tickets = $this->service(TicketService::class);
+        $ticketId = $tickets->open($client, $this->ticketInput());
+        $tickets->assume($attendant, $ticketId);
+        $tickets->resolveRemotely($attendant, $ticketId, 'Senha redefinida por acesso remoto.');
+        $maintenance = $this->service(MaintenanceService::class);
+
+        // No 5º dia o cliente responde pela conversa em vez de clicar em Reabrir.
+        $this->clock->travel('+5 days');
+        $tickets->comment($client, $ticketId, 'Ainda não consegui entrar, aparece erro de senha.', false);
+        self::assertSame(1, $this->countRows('notifications', "user_id = ? AND type = 'ticket.commented' AND message LIKE '%resolvido%'", [$attendant->id]));
+
+        // Passou o prazo contado da solução, mas não o da mensagem: continua resolvido.
+        $this->clock->travel('+' . (Limits::AUTO_CLOSE_DAYS - 2) . ' days');
+        self::assertSame(0, $maintenance->run()['auto_closed']);
+        self::assertSame('resolved', $this->ticketStatus($ticketId));
+
+        // Sete dias depois da mensagem, sem nova resposta, encerra.
+        $this->clock->travel('+3 days');
+        self::assertSame(1, $maintenance->run()['auto_closed']);
+        self::assertSame('closed', $this->ticketStatus($ticketId));
+    }
+
     public function testWarnsAboutOverdueWorkOrderOnce(): void
     {
         $attendant = $this->user(Role::Attendant);
