@@ -9,6 +9,7 @@ use App\Domain\Category;
 use App\Domain\Priority;
 use App\Domain\Role;
 use App\Domain\Ticket;
+use App\Domain\TicketCounts;
 use App\Domain\TicketFilters;
 use App\Domain\TicketListView;
 use App\Domain\TicketStatus;
@@ -157,22 +158,21 @@ final class TicketRepository
     /**
      * Contagem das situações pedidas, dentro do que o usuário pode ver (usa tickets_status_idx).
      *
-     * @param list<TicketStatus> $statuses
-     * @return array<string, int> valor da situação => quantidade (as não pedidas ficam com 0)
+     * @param list<TicketStatus> $statuses as não pedidas ficam com 0
      */
-    public function countByStatus(User $viewer, array $statuses): array
+    public function countByStatus(User $viewer, array $statuses): TicketCounts
     {
         [$where, $params] = $this->where($viewer, new TicketFilters(TicketListView::All));
         $rows = $this->db->fetchAll(
             "SELECT t.status, COUNT(*) AS total FROM tickets t WHERE {$where} AND t.status IN (" . Sql::in($statuses) . ') GROUP BY t.status',
             $params,
         );
-        $result = array_fill_keys(array_map(static fn (TicketStatus $s): string => $s->value, TicketStatus::cases()), 0);
+        $result = [];
         foreach ($rows as $row) {
             $result[(string) $row['status']] = (int) $row['total'];
         }
 
-        return $result;
+        return new TicketCounts($result);
     }
 
     /**

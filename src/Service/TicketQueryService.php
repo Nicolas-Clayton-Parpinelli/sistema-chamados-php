@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Service;
 
 use App\Domain\Role;
+use App\Domain\TicketCounts;
 use App\Domain\TicketFilters;
 use App\Domain\TicketStatus;
 use App\Domain\User;
@@ -52,10 +53,8 @@ final class TicketQueryService
         );
     }
 
-    /**
-     * @return array<string, int> situação => quantidade (aberto, reaberto, aguardando técnico, resolvido)
-     */
-    public function counts(User $viewer): array
+    /** Contadores das abas e indicadores: aberto, reaberto, aguardando técnico e resolvido. */
+    public function counts(User $viewer): TicketCounts
     {
         return $this->tickets->countByStatus($viewer, self::COUNTED);
     }

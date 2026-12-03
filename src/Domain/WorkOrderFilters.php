@@ -24,7 +24,7 @@ final class WorkOrderFilters
 
         return new self(
             status: WorkOrderListView::tryFrom($status) ?? WorkOrderStatus::tryFrom($status) ?? WorkOrderListView::Active,
-            search: mb_substr(trim((string) ($query['q'] ?? '')), 0, TicketFilters::SEARCH_MAX),
+            search: mb_substr(trim((string) ($query['q'] ?? '')), 0, Limits::SEARCH_MAX),
         );
     }
 

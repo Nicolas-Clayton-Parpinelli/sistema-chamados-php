@@ -9,7 +9,8 @@ namespace App\Domain;
  */
 final class TicketFilters
 {
-    public const SEARCH_MAX = 100;
+    /** Valor de ?scope= que limita a lista aos chamados do próprio usuário. */
+    public const SCOPE_MINE = 'mine';
 
     public function __construct(
         public readonly TicketListView|TicketStatus $status = TicketListView::Active,
@@ -33,8 +34,8 @@ final class TicketFilters
             status: TicketListView::tryFrom($status) ?? TicketStatus::tryFrom($status) ?? $default,
             priority: Priority::tryFrom((string) ($query['priority'] ?? '')),
             category: Category::tryFrom((string) ($query['category'] ?? '')),
-            search: mb_substr(trim((string) ($query['q'] ?? '')), 0, self::SEARCH_MAX),
-            mine: ($query['scope'] ?? '') === 'mine',
+            search: mb_substr(trim((string) ($query['q'] ?? '')), 0, Limits::SEARCH_MAX),
+            mine: ($query['scope'] ?? '') === self::SCOPE_MINE,
             companyId: $allowCompany && $company > 0 ? $company : null,
         );
     }
@@ -61,7 +62,7 @@ final class TicketFilters
             'priority' => $this->priority->value ?? '',
             'category' => $this->category->value ?? '',
             'q' => $this->search,
-            'scope' => $this->mine ? 'mine' : '',
+            'scope' => $this->mine ? self::SCOPE_MINE : '',
             'company' => $this->companyId ?? 0,
         ], static fn (string|int $v): bool => $v !== '' && $v !== 0);
     }

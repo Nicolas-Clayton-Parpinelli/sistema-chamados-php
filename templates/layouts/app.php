@@ -81,7 +81,7 @@ $title = is_string($pageTitle) ? $pageTitle . ' · ' . $view->appName : $view->a
             <form class="topbar__search" method="get" action="/tickets" role="search" aria-label="Busca rápida de chamados">
                 <label class="sr-only" for="busca-global">Buscar em todos os chamados</label>
                 <?= icon('search') ?>
-                <input class="input" id="busca-global" type="search" name="q" maxlength="<?= App\Domain\TicketFilters::SEARCH_MAX ?>" placeholder="Buscar chamado por título ou número" autocomplete="off">
+                <input class="input" id="busca-global" type="search" name="q" maxlength="<?= App\Domain\Limits::SEARCH_MAX ?>" placeholder="Buscar chamado por título ou número" autocomplete="off">
                 <input type="hidden" name="status" value="all">
             </form>
             <div class="topbar__actions">

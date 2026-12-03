@@ -1,8 +1,10 @@
 <?php
 /** @var App\View\View $view */
-/** @var string $tab */
+/** @var App\Domain\WorkOrderTab $tab */
 /** @var list<App\Domain\WorkOrder> $workOrders */
 /** @var int $availableCount */
+use App\Domain\WorkOrderTab;
+
 $view->share('title', 'Ordens de serviço');
 ?>
 <div class="page-header">
@@ -14,15 +16,15 @@ $view->share('title', 'Ordens de serviço');
 
 <section class="card">
     <nav class="tabs" aria-label="Ordens de serviço">
-        <a class="tab" href="/work-orders"<?= $tab === 'available' ? ' aria-current="page"' : '' ?>>Disponíveis <?php if ($availableCount > 0): ?><span class="tab__count"><?= e($availableCount) ?></span><?php endif; ?></a>
-        <a class="tab" href="/work-orders?tab=mine"<?= $tab === 'mine' ? ' aria-current="page"' : '' ?>>Minhas OS</a>
+        <a class="tab" href="<?= e(WorkOrderTab::Available->url()) ?>"<?= $tab === WorkOrderTab::Available ? ' aria-current="page"' : '' ?>>Disponíveis <?php if ($availableCount > 0): ?><span class="tab__count"><?= e($availableCount) ?></span><?php endif; ?></a>
+        <a class="tab" href="<?= e(WorkOrderTab::Mine->url()) ?>"<?= $tab === WorkOrderTab::Mine ? ' aria-current="page"' : '' ?>>Minhas OS</a>
     </nav>
 
     <?php if ($workOrders === []): ?>
-        <?= $tab === 'available'
+        <?= $tab === WorkOrderTab::Available
             ? $view->partial('empty', ['iconName' => 'check-circle', 'title' => 'Nenhuma OS disponível', 'text' => 'Quando uma nova OS for criada você recebe uma notificação.'])
             : $view->partial('empty', ['iconName' => 'clipboard', 'title' => 'Você ainda não participou de nenhuma OS', 'text' => 'Aceite uma OS na aba Disponíveis.']) ?>
-    <?php elseif ($tab === 'available'): ?>
+    <?php elseif ($tab === WorkOrderTab::Available): ?>
         <ul class="list">
             <?php foreach ($workOrders as $wo): ?>
                 <li class="list__item">

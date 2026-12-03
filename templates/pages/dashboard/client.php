@@ -1,11 +1,11 @@
 <?php
 /** @var App\View\View $view */
-/** @var array<string, int> $counts */
+/** @var App\Domain\TicketCounts $counts */
 /** @var list<App\Domain\Ticket> $recent */
 /** @var array{created: int, resolved: int, active: int, avg_resolution_hours: ?float, avg_first_response_minutes: ?float, sla_rate: ?float, overdue: int, reopened: int} $summary */
 /** @var list<App\Domain\Notification> $notifications */
 $view->share('title', 'Painel');
-$awaitingConfirmation = $counts['resolved'];
+$awaitingConfirmation = $counts->of(App\Domain\TicketStatus::Resolved);
 ?>
 <div class="page-header">
     <div>

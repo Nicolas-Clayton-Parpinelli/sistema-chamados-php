@@ -8,6 +8,7 @@ use App\Domain\DepartureOutcome;
 use App\Domain\Role;
 use App\Domain\WorkOrder;
 use App\Domain\WorkOrderFilters;
+use App\Domain\WorkOrderTab;
 use App\Exception\AuthorizationException;
 use App\Http\Request;
 use App\Http\Response;
@@ -42,11 +43,11 @@ final class WorkOrderController extends Controller
             throw new AuthorizationException();
         }
         if ($user->role === Role::Technician) {
-            $tab = $request->query('tab', 'available') === 'mine' ? 'mine' : 'available';
+            $tab = WorkOrderTab::fromQuery($request->query('tab'));
 
             return $this->render('pages/work_orders/technician', [
                 'tab' => $tab,
-                'workOrders' => $tab === 'mine'
+                'workOrders' => $tab === WorkOrderTab::Mine
                     ? $this->workOrders->forTechnician($user->id, activeOnly: false, limit: self::TECHNICIAN_LIST_LIMIT)
                     : $this->workOrders->available(self::TECHNICIAN_LIST_LIMIT),
                 'availableCount' => $this->workOrders->countAvailable(),

@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace App\Http\Controllers;
 
 use App\Domain\ActivityFilter;
+use App\Domain\Limits;
 use App\Domain\Role;
-use App\Domain\TicketFilters;
 use App\Domain\User;
 use App\Exception\AuthorizationException;
 use App\Exception\NotFoundException;
@@ -41,7 +41,7 @@ final class UserController extends Controller
     {
         $this->authorizeAdmin();
         $filters = [
-            'search' => mb_substr(trim($request->query('q')), 0, TicketFilters::SEARCH_MAX),
+            'search' => mb_substr(trim($request->query('q')), 0, Limits::SEARCH_MAX),
             'role' => Role::tryFrom($request->query('role')),
             'status' => ActivityFilter::tryFrom($request->query('status')),
         ];

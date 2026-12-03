@@ -10,6 +10,8 @@ namespace App\Domain;
  */
 final class Limits
 {
+    /** Texto das buscas (chamados, OS, usuários e empresas). */
+    public const SEARCH_MAX = 100;
     public const TITLE_MIN = 5;
     public const TITLE_MAX = 160;
     public const DESCRIPTION_MIN = 15;

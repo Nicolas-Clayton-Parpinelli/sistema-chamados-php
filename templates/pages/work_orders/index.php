@@ -33,7 +33,7 @@ $tabs = [
     <form class="filters" method="get" action="/work-orders" role="search">
         <input type="hidden" name="status" value="<?= e($filters->status->value) ?>">
         <label class="sr-only" for="wo-q">Buscar ordens de serviço</label>
-        <input class="input grow" id="wo-q" type="search" name="q" maxlength="<?= App\Domain\TicketFilters::SEARCH_MAX ?>" value="<?= e($filters->search) ?>" placeholder="Título do chamado, empresa ou número (OS-00012)">
+        <input class="input grow" id="wo-q" type="search" name="q" maxlength="<?= App\Domain\Limits::SEARCH_MAX ?>" value="<?= e($filters->search) ?>" placeholder="Título do chamado, empresa ou número (OS-00012)">
         <button class="btn" type="submit"><?= icon('search') ?> Buscar</button>
     </form>
     <?php if ($workOrders === []): ?>

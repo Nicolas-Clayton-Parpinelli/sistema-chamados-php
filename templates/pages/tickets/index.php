@@ -19,14 +19,14 @@ $tabs = $isClient
     ? [
         [TicketListView::All, 'Todos', null],
         [TicketListView::Active, 'Em andamento', null],
-        [TicketStatus::Resolved, 'Aguardando sua confirmação', $counts['resolved'] ?? 0],
+        [TicketStatus::Resolved, 'Aguardando sua confirmação', $counts->of(TicketStatus::Resolved)],
         [TicketStatus::Closed, 'Encerrados', null],
     ]
     : [
         [TicketListView::Active, 'Em andamento', null],
-        [TicketListView::Queue, 'Aguardando triagem', ($counts['open'] ?? 0) + ($counts['reopened'] ?? 0)],
-        [TicketStatus::AwaitingTechnician, 'Aguardando técnico', $counts['awaiting_technician'] ?? 0],
-        [TicketStatus::Resolved, 'Resolvidos', $counts['resolved'] ?? 0],
+        [TicketListView::Queue, 'Aguardando triagem', $counts->queue()],
+        [TicketStatus::AwaitingTechnician, 'Aguardando técnico', $counts->of(TicketStatus::AwaitingTechnician)],
+        [TicketStatus::Resolved, 'Resolvidos', $counts->of(TicketStatus::Resolved)],
         [TicketListView::All, 'Todos', null],
     ];
 $tickets = $list->tickets;
@@ -50,7 +50,7 @@ $tickets = $list->tickets;
     <form class="filters" method="get" action="/tickets" role="search">
         <input type="hidden" name="status" value="<?= e($filters->status->value) ?>">
         <label class="sr-only" for="f-q">Buscar chamados</label>
-        <input class="input grow" id="f-q" type="search" name="q" maxlength="<?= App\Domain\TicketFilters::SEARCH_MAX ?>" value="<?= e($filters->search) ?>" placeholder="Título, descrição ou número (ex.: CH-00012)">
+        <input class="input grow" id="f-q" type="search" name="q" maxlength="<?= App\Domain\Limits::SEARCH_MAX ?>" value="<?= e($filters->search) ?>" placeholder="Título, descrição ou número (ex.: CH-00012)">
         <label class="sr-only" for="f-priority">Prioridade</label>
         <select class="input" id="f-priority" name="priority">
             <option value="">Todas as prioridades</option>

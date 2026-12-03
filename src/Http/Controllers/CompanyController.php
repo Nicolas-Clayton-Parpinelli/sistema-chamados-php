@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers;
 
 use App\Domain\ActivityFilter;
-use App\Domain\TicketFilters;
+use App\Domain\Limits;
 use App\Exception\AuthorizationException;
 use App\Exception\NotFoundException;
 use App\Http\Request;
@@ -37,7 +37,7 @@ final class CompanyController extends Controller
     {
         $this->authorizeAdmin();
         $filters = [
-            'search' => mb_substr(trim($request->query('q')), 0, TicketFilters::SEARCH_MAX),
+            'search' => mb_substr(trim($request->query('q')), 0, Limits::SEARCH_MAX),
             'status' => ActivityFilter::tryFrom($request->query('status')),
         ];
         $paginator = new Paginator($this->companies->count($filters, Paginator::countLimit(self::PER_PAGE)), $request->queryInt('page', 1), self::PER_PAGE);
