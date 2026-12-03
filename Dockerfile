@@ -8,7 +8,7 @@ COPY src ./src
 RUN composer dump-autoload --no-dev --optimize --classmap-authoritative --no-interaction
 
 # ---- Imagem final: PHP 8.3 + Apache ---------------------------------------
-FROM php:8.3-apache
+FROM php:8.6-apache
 
 # libpq-dev só para compilar a extensão; na imagem final fica apenas a biblioteca (libpq5).
 RUN apt-get update \
