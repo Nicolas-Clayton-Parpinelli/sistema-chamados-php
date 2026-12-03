@@ -28,9 +28,17 @@ final class AttachmentController extends Controller
 
     public function download(Request $request): Response
     {
-        $result = $this->service->download($this->user(), $request->paramInt('id'));
+        $result = $this->service->download($this->user(), $request->paramInt('id'), $request->header('if-none-match'));
         $attachment = $result['attachment'];
+        // O conteúdo de um anexo nunca muda: cache privado curto + ETag (hash) para revalidar sem baixar de novo.
+        $cache = ['Cache-Control' => 'private, max-age=3600', 'ETag' => $attachment->etag()];
+        if ($result['content'] === null) {
+            return new Response('', 304, $cache);
+        }
+
         return Response::download($result['content'], $attachment->originalName, $attachment->mimeType, $attachment->opensInBrowser())
-            ->withHeader('Content-Security-Policy', "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox");
+            ->withHeader('Content-Security-Policy', "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox")
+            ->withHeader('Cache-Control', $cache['Cache-Control'])
+            ->withHeader('ETag', $cache['ETag']);
     }
 }

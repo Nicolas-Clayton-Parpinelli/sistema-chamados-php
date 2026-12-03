@@ -16,7 +16,7 @@ use PDO;
  */
 final class AttachmentRepository
 {
-    private const SELECT = 'SELECT a.id, a.ticket_id, a.original_name, a.mime_type, a.size_bytes, a.created_at, u.name AS uploaded_by_name
+    private const SELECT = 'SELECT a.id, a.ticket_id, a.original_name, a.mime_type, a.size_bytes, a.sha256, a.created_at, u.name AS uploaded_by_name
                             FROM attachments a JOIN users u ON u.id = a.uploaded_by';
 
     public function __construct(

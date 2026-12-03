@@ -19,7 +19,14 @@ final class Attachment
         public readonly int $sizeBytes,
         public readonly string $uploadedByName,
         public readonly DateTimeImmutable $createdAt,
+        public readonly string $sha256 = '',
     ) {
+    }
+
+    /** Identifica o conteúdo (que nunca muda para o mesmo anexo): o navegador revalida sem baixar de novo. */
+    public function etag(): string
+    {
+        return '"' . $this->sha256 . '"';
     }
 
     /**
@@ -35,6 +42,7 @@ final class Attachment
             sizeBytes: (int) $row['size_bytes'],
             uploadedByName: (string) ($row['uploaded_by_name'] ?? ''),
             createdAt: new DateTimeImmutable((string) $row['created_at']),
+            sha256: (string) ($row['sha256'] ?? ''),
         );
     }
 

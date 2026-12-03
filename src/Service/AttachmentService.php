@@ -150,14 +150,19 @@ final class AttachmentService
     }
 
     /**
-     * @return array{attachment: Attachment, content: string}
+     * @return array{attachment: Attachment, content: ?string} conteúdo nulo = o navegador já tem (304)
      */
-    public function download(User $actor, int $attachmentId): array
+    public function download(User $actor, int $attachmentId, string $ifNoneMatch = ''): array
     {
         $attachment = $this->attachments->find($attachmentId) ?? throw new NotFoundException('Anexo não encontrado.');
         $ticket = $this->tickets->find($attachment->ticketId);
         if ($ticket === null || !$this->policy->viewTicket($actor, $ticket)) {
             throw new NotFoundException('Anexo não encontrado.');
+        }
+        // O navegador já tem este conteúdo (mesmo hash): responde 304 sem ler o arquivo do banco.
+        // A permissão é conferida antes, a cada revalidação.
+        if ($attachment->sha256 !== '' && in_array($attachment->etag(), array_map('trim', explode(',', $ifNoneMatch)), true)) {
+            return ['attachment' => $attachment, 'content' => null];
         }
 
         return ['attachment' => $attachment, 'content' => $this->attachments->content($attachmentId)];
