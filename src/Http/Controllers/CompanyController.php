@@ -40,7 +40,7 @@ final class CompanyController extends Controller
             'search' => mb_substr(trim($request->query('q')), 0, TicketFilters::SEARCH_MAX),
             'status' => ActivityFilter::tryFrom($request->query('status')),
         ];
-        $paginator = new Paginator($this->companies->count($filters), $request->queryInt('page', 1), self::PER_PAGE);
+        $paginator = new Paginator($this->companies->count($filters, Paginator::countLimit(self::PER_PAGE)), $request->queryInt('page', 1), self::PER_PAGE);
 
         return $this->render('pages/companies/index', [
             'companies' => $this->companies->list($filters, $paginator->perPage, $paginator->offset()),

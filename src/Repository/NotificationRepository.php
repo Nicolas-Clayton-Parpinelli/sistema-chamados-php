@@ -48,9 +48,9 @@ final class NotificationRepository
         return array_map(Notification::fromRow(...), $rows);
     }
 
-    public function countForUser(int $userId): int
+    public function countForUser(int $userId, int $limit): int
     {
-        return $this->db->fetchInt('SELECT COUNT(*) FROM notifications WHERE user_id = ?', [$userId]);
+        return $this->db->fetchInt('SELECT COUNT(*) FROM (SELECT 1 FROM notifications WHERE user_id = ? LIMIT ?) AS found', [$userId, $limit]);
     }
 
     public function countUnread(int $userId): int

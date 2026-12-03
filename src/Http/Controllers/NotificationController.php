@@ -32,7 +32,7 @@ final class NotificationController extends Controller
     public function index(Request $request): Response
     {
         $user = $this->user();
-        $paginator = new Paginator($this->notifications->countForUser($user->id), $request->queryInt('page', 1), self::PER_PAGE);
+        $paginator = new Paginator($this->notifications->countForUser($user->id, Paginator::countLimit(self::PER_PAGE)), $request->queryInt('page', 1), self::PER_PAGE);
 
         return $this->render('pages/notifications/index', [
             'notifications' => $this->notifications->forUser($user->id, $paginator->perPage, $paginator->offset()),

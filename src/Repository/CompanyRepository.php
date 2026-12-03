@@ -66,11 +66,12 @@ final class CompanyRepository
     /**
      * @param array{search?: string, status?: ?ActivityFilter} $filters
      */
-    public function count(array $filters): int
+    public function count(array $filters, int $limit): int
     {
         [$where, $params] = $this->filters($filters);
+        $params[] = $limit;
 
-        return $this->db->fetchInt("SELECT COUNT(*) FROM companies c WHERE {$where}", $params);
+        return $this->db->fetchInt("SELECT COUNT(*) FROM (SELECT 1 FROM companies c WHERE {$where} LIMIT ?) AS found", $params);
     }
 
     /**
