@@ -5,10 +5,29 @@ declare(strict_types=1);
 namespace App\Support;
 
 /**
- * Confere se um IP (v4 ou v6) pertence a uma faixa CIDR, para reconhecer proxies confiáveis.
+ * Faixas de IP (v4 e v6): reconhecer proxies confiáveis e agrupar endereços de uma mesma rede.
  */
 final class IpRange
 {
+    /**
+     * A rede que identifica um cliente para limites e auditoria, em notação CIDR: o próprio IPv4
+     * (/32) ou o prefixo /64 do IPv6, porque um provedor entrega um /64 inteiro a cada cliente e
+     * trocar de endereço dentro dele não pode zerar contadores. Texto que não é IP volta como está.
+     */
+    public static function network(string $ip): string
+    {
+        $binary = @inet_pton($ip);
+        if ($binary === false) {
+            return $ip;
+        }
+        if (strlen($binary) === 4) {
+            return $ip . '/32';
+        }
+        $prefix = inet_ntop(substr($binary, 0, 8) . str_repeat("\0", 8));
+
+        return ($prefix === false ? $ip : $prefix) . '/64';
+    }
+
     /**
      * @param list<string> $ranges
      */

@@ -94,4 +94,13 @@ final class ClientIpTest extends TestCase
         self::assertTrue($this->requestFrom(['REMOTE_ADDR' => '10.1.1.1', 'HTTP_X_FORWARDED_PROTO' => 'https'])->secure);
         self::assertFalse($this->requestFrom(['REMOTE_ADDR' => '203.0.113.9', 'HTTP_X_FORWARDED_PROTO' => 'https'])->secure);
     }
+
+    public function testClientsAreGroupedByNetwork(): void
+    {
+        self::assertSame('203.0.113.9/32', IpRange::network('203.0.113.9'));
+        self::assertSame('2001:db8:1:2::/64', IpRange::network('2001:db8:1:2:aaaa::1'));
+        self::assertSame(IpRange::network('2001:db8:1:2::1'), IpRange::network('2001:db8:1:2:ffff:ffff:ffff:ffff'));
+        self::assertNotSame(IpRange::network('2001:db8:1:2::1'), IpRange::network('2001:db8:1:3::1'));
+        self::assertSame('sem-ip', IpRange::network('sem-ip'));
+    }
 }

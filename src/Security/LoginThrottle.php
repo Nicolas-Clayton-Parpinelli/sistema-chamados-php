@@ -6,7 +6,9 @@ namespace App\Security;
 
 use App\Database\Database;
 use App\Support\Clock;
+use App\Support\IpRange;
 use DateTimeImmutable;
+
 
 /**
  * Limita tentativas de login erradas numa janela de 15 minutos, com bloqueio de 15 minutos:
@@ -132,8 +134,9 @@ final class LoginThrottle
     {
         $email = self::normalize($email);
         $keys = [
-            'pair:' . hash('sha256', $email . '|' . $ip) => self::MAX_PER_PAIR,
-            'ip:' . hash('sha256', $ip) => self::MAX_PER_IP,
+            // IPv6 conta pelo /64 (quem tem uma faixa inteira não troca de contador a cada tentativa).
+            'pair:' . hash('sha256', $email . '|' . IpRange::network($ip)) => self::MAX_PER_PAIR,
+            'ip:' . hash('sha256', IpRange::network($ip)) => self::MAX_PER_IP,
         ];
         if (!$this->demo->protectsEmail($email)) {
             $keys['email:' . hash('sha256', $email)] = self::MAX_PER_EMAIL;
