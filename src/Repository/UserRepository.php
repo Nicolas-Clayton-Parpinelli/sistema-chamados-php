@@ -158,12 +158,24 @@ final class UserRepository
     }
 
     /**
-     * Trava os administradores ativos e devolve quantos são. Usado antes de desativar um admin,
-     * para dois admins não se desativarem ao mesmo tempo e deixarem o sistema sem nenhum.
+     * Quantos administradores ativos existem, contados sob uma trava consultiva só para isso:
+     * duas mudanças que tiram alguém de administrador passam uma de cada vez, e a segunda já vê a
+     * primeira. Não trava linhas de usuários, então não entra na disputa com os casos de uso de
+     * chamado e OS (que leem o usuário com FOR SHARE pelos gatilhos).
      */
-    public function lockActiveAdmins(): int
+    public function countActiveAdminsLocked(): int
     {
-        return count($this->db->fetchAll('SELECT id FROM users WHERE role = ? AND is_active FOR UPDATE', [Role::Admin->value]));
+        $this->db->lockKey('users.active-admins', 0);
+
+        return (int) $this->db->fetchValue('SELECT count(*) FROM users WHERE role = ? AND is_active', [Role::Admin->value]);
+    }
+
+    /** Relê e trava o usuário (dentro de uma transação), depois de travados os chamados e as OS dele. */
+    public function lockForUpdate(int $id): ?User
+    {
+        $row = $this->db->fetchOne(self::SELECT . ' WHERE u.id = ? FOR UPDATE OF u', [$id]);
+
+        return $row === null ? null : User::fromRow($row);
     }
 
     /**

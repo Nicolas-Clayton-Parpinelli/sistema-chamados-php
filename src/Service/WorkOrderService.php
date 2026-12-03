@@ -7,6 +7,7 @@ namespace App\Service;
 use App\Database\Database;
 use App\Domain\DepartureOutcome;
 use App\Domain\Limits;
+use App\Domain\MemberStatus;
 use App\Domain\NotificationType;
 use App\Domain\Role;
 use App\Domain\TechnicianRole;
@@ -31,9 +32,12 @@ use App\Support\Validator;
  * Ciclo de vida da ordem de serviço: criação, aceite (o primeiro técnico vira o principal),
  * equipe com apoio, saída de técnicos, conclusão por partes e cancelamento.
  *
- * Toda operação trava primeiro o chamado e depois a OS. Como o chamado é sempre o primeiro,
- * duas ações simultâneas nunca esperam uma pela outra em ordem cruzada (sem deadlock).
- * Quem não pode ver a OS recebe 404 em qualquer ação, igual à leitura.
+ * Toda operação trava primeiro o chamado e depois a OS; a linha do usuário só é travada depois
+ * (gatilhos de perfil, com FOR SHARE). Com a ordem fixa chamado → OS → usuário, duas ações
+ * simultâneas não esperam uma pela outra em ordem cruzada; se o PostgreSQL ainda assim acusar um
+ * impasse, Database::transaction() repete a transação.
+ * Quem não pode ver a OS recebe 404 em qualquer ação, igual à leitura. A exceção é o aceite:
+ * o técnico que perdeu a disputa recebe o motivo da Policy (outro aceitou, OS cancelada...).
  */
 final class WorkOrderService
 {
@@ -100,7 +104,13 @@ final class WorkOrderService
      */
     public function accept(User $actor, int $workOrderId): void
     {
-        $this->inLockedWorkOrder($actor, $workOrderId, function (Ticket $ticket, WorkOrder $workOrder) use ($actor): void {
+        $this->withLockedWorkOrder($workOrderId, function (Ticket $ticket, WorkOrder $workOrder) use ($actor): void {
+            // Na disputa do aceite o técnico viu a OS disponível segundos antes e pode não vê-la mais
+            // (outro aceitou, ou ela foi cancelada). Para técnicos, o motivo vem da Policy com a situação
+            // real da OS; os outros perfis continuam recebendo 404 para o que não podem ver.
+            if ($actor->role !== Role::Technician && !$this->policy->viewWorkOrder($actor, $workOrder)) {
+                throw new NotFoundException('Ordem de serviço não encontrada.');
+            }
             $this->policy->acceptWorkOrder($actor, $workOrder)->authorize();
 
             $this->workOrders->addMember($workOrder->id, $actor->id, TechnicianRole::Primary);
@@ -118,7 +128,7 @@ final class WorkOrderService
 
             $this->notifier->notifyCompany($ticket->companyId, $ticket->id, NotificationType::WorkOrderAccepted, "O técnico {$actor->name} vai atender o chamado {$ticket->code()}.");
             $this->notifier->notifyOwnerOrStaff($ticket->assignedTo, $ticket->id, NotificationType::WorkOrderAccepted, "{$workOrder->code()} aceita por {$actor->name}.");
-        }, racingAccept: true);
+        });
     }
 
     public function addTechnician(User $actor, int $workOrderId, int $technicianId): void
@@ -171,12 +181,15 @@ final class WorkOrderService
         return $this->inLockedWorkOrder($actor, $workOrderId, function (Ticket $ticket, WorkOrder $workOrder) use ($actor, $reason): DepartureOutcome {
             $this->policy->leaveWorkOrder($actor, $workOrder)->authorize();
             $outcome = $this->departure($actor, $ticket, $workOrder, $actor->id, $reason, TicketEventType::TechnicianLeft, 'saiu da OS');
-            $this->notifier->notifyOwnerOrStaff(
-                $ticket->assignedTo,
-                $ticket->id,
-                NotificationType::TechnicianLeft,
-                "{$actor->name} saiu da {$workOrder->code()}. Motivo: {$reason}",
-            );
+            // "Aguardando decisão" já gerou o aviso próprio; nos outros casos o responsável sabe o que mudou.
+            if ($outcome !== DepartureOutcome::AwaitingDecision) {
+                $this->notifier->notifyOwnerOrStaff(
+                    $ticket->assignedTo,
+                    $ticket->id,
+                    NotificationType::TechnicianLeft,
+                    "{$actor->name} saiu da {$workOrder->code()} ({$reason}): " . $outcome->summary(),
+                );
+            }
 
             return $outcome;
         });
@@ -190,14 +203,20 @@ final class WorkOrderService
      */
     public function releaseTechnician(User $actor, User $technician, string $reason): int
     {
-        $ids = $this->workOrders->activeAssignmentsOf($technician->id);
-        foreach ($ids as $workOrderId) {
-            $this->inLockedWorkOrder($actor, $workOrderId, function (Ticket $ticket, WorkOrder $workOrder) use ($actor, $technician, $reason): void {
+        $released = 0;
+        foreach ($this->workOrders->activeAssignmentsOf($technician->id) as $workOrderId) {
+            $released += (int) $this->inLockedWorkOrder($actor, $workOrderId, function (Ticket $ticket, WorkOrder $workOrder) use ($actor, $technician, $reason): int {
+                // Entre a lista e a trava ele pode ter concluído a parte dele ou a OS pode ter mudado.
+                if ($workOrder->status !== WorkOrderStatus::InProgress || $workOrder->member($technician->id)?->status !== MemberStatus::Working) {
+                    return 0;
+                }
                 $this->remove($actor, $ticket, $workOrder, $technician->id, $reason);
+
+                return 1;
             });
         }
 
-        return count($ids);
+        return $released;
     }
 
     /**
@@ -306,23 +325,34 @@ final class WorkOrderService
      * @param callable(Ticket, WorkOrder): T $action
      * @return T
      */
-    private function inLockedWorkOrder(User $actor, int $workOrderId, callable $action, bool $racingAccept = false): mixed
+    private function inLockedWorkOrder(User $actor, int $workOrderId, callable $action): mixed
+    {
+        return $this->withLockedWorkOrder($workOrderId, function (Ticket $ticket, WorkOrder $workOrder) use ($actor, $action) {
+            if (!$this->policy->viewWorkOrder($actor, $workOrder)) {
+                throw new NotFoundException('Ordem de serviço não encontrada.');
+            }
+
+            return $action($ticket, $workOrder);
+        });
+    }
+
+    /**
+     * Trava o chamado e depois a OS (ordem fixa) e entrega as versões relidas já travadas.
+     *
+     * @template T
+     * @param callable(Ticket, WorkOrder): T $action
+     * @return T
+     */
+    private function withLockedWorkOrder(int $workOrderId, callable $action): mixed
     {
         // ticket_id nunca muda, então pode ser lido antes de travar.
         $ticketId = $this->workOrders->ticketIdOf($workOrderId) ?? throw new NotFoundException('Ordem de serviço não encontrada.');
 
-        return $this->db->transaction(function () use ($actor, $ticketId, $workOrderId, $action, $racingAccept): mixed {
+        return $this->db->transaction(function () use ($ticketId, $workOrderId, $action) {
             $this->tickets->lock($ticketId);
             $this->workOrders->lock($workOrderId);
             $ticket = $this->tickets->find($ticketId) ?? throw new NotFoundException('Chamado não encontrado.');
             $workOrder = $this->workOrders->find($workOrderId) ?? throw new NotFoundException('Ordem de serviço não encontrada.');
-            if (!$this->policy->viewWorkOrder($actor, $workOrder)) {
-                // Na disputa do aceite, o técnico viu a OS disponível segundos antes: merece o motivo, não um 404.
-                if ($racingAccept && $actor->role === Role::Technician) {
-                    throw new BusinessRuleException('Esta OS não está mais disponível: outro técnico aceitou primeiro.');
-                }
-                throw new NotFoundException('Ordem de serviço não encontrada.');
-            }
 
             return $action($ticket, $workOrder);
         });
@@ -337,6 +367,17 @@ final class WorkOrderService
             NotificationType::TechnicianRemoved,
             "Você foi removido da {$workOrder->code()}. Motivo: {$reason}",
         );
+        // O responsável pelo chamado fica sabendo do que aconteceu com a OS (inclusive quando a remoção
+        // veio de uma desativação feita por outra pessoa e a OS voltou para a fila).
+        if ($outcome !== DepartureOutcome::AwaitingDecision) {
+            $this->notifier->notifyOwnerOrStaff(
+                $ticket->assignedTo,
+                $ticket->id,
+                NotificationType::TechnicianRemoved,
+                "Técnico removido da {$workOrder->code()}: " . $outcome->summary(),
+                $actor->id,
+            );
+        }
 
         return $outcome;
     }
@@ -416,6 +457,7 @@ final class WorkOrderService
                 $ticket->id,
                 NotificationType::WorkOrderAwaitingDecision,
                 "{$workOrder->code()} precisa de decisão: {$member->name} saiu sem concluir e o resto da equipe já terminou.",
+                $actor->id,
             );
 
             return DepartureOutcome::AwaitingDecision;
@@ -450,6 +492,6 @@ final class WorkOrderService
             NotificationType::TicketResolved,
             "O atendimento do chamado {$ticket->code()} foi concluído. Confira e confirme o encerramento.",
         );
-        $this->notifier->notifyOwnerOrStaff($ticket->assignedTo, $ticket->id, NotificationType::WorkOrderCompleted, "{$workOrder->code()} concluída.");
+        $this->notifier->notifyOwnerOrStaff($ticket->assignedTo, $ticket->id, NotificationType::WorkOrderCompleted, "{$workOrder->code()} concluída.", $actor->id);
     }
 }

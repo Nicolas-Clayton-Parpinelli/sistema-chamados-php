@@ -18,4 +18,14 @@ enum DepartureOutcome
      * o atendente decide se chama um substituto ou conclui a OS com uma justificativa.
      */
     case AwaitingDecision;
+
+    /** Frase curta para avisos ("a OS voltou para a fila"). */
+    public function summary(): string
+    {
+        return match ($this) {
+            self::Continues => 'o restante da equipe continua o atendimento.',
+            self::ReturnedToQueue => 'ninguém ficou na equipe e a OS voltou para a fila dos técnicos.',
+            self::AwaitingDecision => 'quem ficou já concluiu; a OS aguarda a sua decisão.',
+        };
+    }
 }

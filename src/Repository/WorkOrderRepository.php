@@ -164,11 +164,15 @@ final class WorkOrderRepository
     /**
      * Prioridade mudou antes de algum técnico aceitar: a OS acompanha, com novo prazo.
      */
-    public function reprioritize(int $id, Priority $priority, string $deadlineAt): void
+    /**
+     * Nova prioridade na OS ativa. Com $deadlineAt nulo, o prazo atual é mantido (OS já aceita).
+     */
+    public function reprioritize(int $id, Priority $priority, ?string $deadlineAt): void
     {
         $this->db->execute(
-            'UPDATE work_orders SET priority = ?, deadline_at = ?, updated_at = ? WHERE id = ? AND status = ?',
-            [$priority->value, $deadlineAt, $this->clock->sql(), $id, WorkOrderStatus::Available->value],
+            'UPDATE work_orders SET priority = ?, deadline_at = COALESCE(?, deadline_at), updated_at = ?
+             WHERE id = ? AND status IN (?, ?)',
+            [$priority->value, $deadlineAt, $this->clock->sql(), $id, WorkOrderStatus::Available->value, WorkOrderStatus::InProgress->value],
         );
     }
 

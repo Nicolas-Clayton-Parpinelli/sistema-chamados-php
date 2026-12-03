@@ -51,7 +51,7 @@ final class WorkOrderTeamTest extends IntegrationTestCase
             self::fail('Segundo aceite deveria falhar');
         } catch (BusinessRuleException $e) {
             // Quem perdeu a disputa recebe o motivo (e não um 404), mesmo sem poder ver a OS dos outros.
-            self::assertStringContainsString('outro técnico aceitou primeiro', $e->getMessage());
+            self::assertSame('Esta OS já foi aceita por outro técnico.', $e->getMessage());
         }
         self::assertSame(1, $this->countRows('work_order_technicians', 'work_order_id = ?', [$id]));
         self::assertSame('primary', $this->db->fetchValue('SELECT role FROM work_order_technicians WHERE technician_id = ?', [$first->id]));
@@ -145,12 +145,15 @@ final class WorkOrderTeamTest extends IntegrationTestCase
         $this->workOrders->addTechnician($primary, $id, $support->id);
         $this->workOrders->completePart($primary, $id, 'Toda a parte elétrica foi resolvida.');
 
-        $outcome = $this->workOrders->removeTechnician($this->attendant, $id, $support->id, 'Não foi mais necessário');
+        // Um administrador remove o apoio: quem responde pelo chamado (o atendente) precisa decidir.
+        $admin = $this->user(Role::Admin);
+        $outcome = $this->workOrders->removeTechnician($admin, $id, $support->id, 'Não foi mais necessário');
 
         // A parte de quem saiu pode não ter sido feita: a OS não se conclui sozinha.
         self::assertSame(DepartureOutcome::AwaitingDecision, $outcome);
         self::assertSame('in_progress', $this->workOrderStatus($id));
         self::assertSame(1, $this->countRows('notifications', "user_id = ? AND type = 'work_order.awaiting_decision'", [$this->attendant->id]));
+        self::assertSame(0, $this->countRows('notifications', 'user_id = ?', [$admin->id]), 'quem agiu não recebe aviso da própria ação');
 
         // O técnico não decide por ela; a equipe de atendimento conclui com justificativa.
         try {

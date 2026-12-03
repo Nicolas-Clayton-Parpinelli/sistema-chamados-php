@@ -264,6 +264,10 @@ final class TicketService
                 $this->notifier->notifyOwnerOrStaff($ticket->assignedTo, $ticket->id, NotificationType::TicketCancelled, $message);
             } else {
                 $this->notifier->notifyCompany($ticket->companyId, $ticket->id, NotificationType::TicketCancelled, $message);
+                // Outra pessoa da equipe cancelou um chamado que tinha dono: o dono precisa saber.
+                if ($ticket->assignedTo !== null && $ticket->assignedTo !== $actor->id) {
+                    $this->notifier->notifyOwnerOrStaff($ticket->assignedTo, $ticket->id, NotificationType::TicketCancelled, $message, $actor->id);
+                }
             }
         });
     }
@@ -304,10 +308,13 @@ final class TicketService
         $this->db->transaction(function () use ($actor, $ticketId, $reason): void {
             $ticket = $this->lockAndGet($actor, $ticketId);
             $this->policy->reopenTicket($actor, $ticket)->authorize();
+            // Volta para a triagem sem dono: quem assumir de novo fica registrado no evento "assumido".
             $this->tickets->transition($ticket->id, $ticket->status, TicketStatus::Reopened, [
                 'resolution' => null,
                 'resolved_at' => null,
                 'closed_at' => null,
+                'assigned_to' => null,
+                'assumed_at' => null,
             ]);
             $this->tickets->incrementReopenCount($ticket->id);
             $this->comments->create($ticket->id, $actor->id, 'Chamado reaberto: ' . $reason, false);
@@ -333,7 +340,7 @@ final class TicketService
         $body = Validator::text($body, 'o comentário', 1, Limits::COMMENT_MAX, 'body');
 
         $this->db->transaction(function () use ($actor, $ticketId, $body, $internal): void {
-            $ticket = $this->get($actor, $ticketId);
+            $ticket = $this->lockAndGet($actor, $ticketId);
             $this->policy->comment($actor, $ticket)->authorize();
             $internal = $internal && $this->policy->seeInternalDetails($actor);
             $this->comments->create($ticket->id, $actor->id, $body, $internal);
@@ -343,9 +350,18 @@ final class TicketService
             $this->notifier->notify($team, $ticket->id, NotificationType::TicketCommented, $message, $actor->id);
 
             if ($actor->role === Role::Client) {
-                $this->notifier->notifyOwnerOrStaff($ticket->assignedTo, $ticket->id, NotificationType::TicketCommented, $message);
+                // Resposta pela conversa num chamado resolvido: a equipe confere se precisa reabrir
+                // (e o encerramento automático volta a contar a partir desta mensagem).
+                $clientMessage = $ticket->status === TicketStatus::Resolved
+                    ? "{$actor->firstName()} respondeu no chamado resolvido {$ticket->code()}. Confira se é preciso reabrir."
+                    : $message;
+                $this->notifier->notifyOwnerOrStaff($ticket->assignedTo, $ticket->id, NotificationType::TicketCommented, $clientMessage);
             } else {
-                $this->notifier->notify([$ticket->assignedTo], $ticket->id, NotificationType::TicketCommented, $message, $actor->id);
+                // Só avisa o responsável se ele ainda for da equipe e estiver ativo (nunca um ex-atendente
+                // que virou cliente de outra empresa); sem responsável, ninguém da equipe precisa do eco.
+                if ($ticket->assignedTo !== null && $ticket->assignedTo !== $actor->id) {
+                    $this->notifier->notifyOwnerOrStaff($ticket->assignedTo, $ticket->id, NotificationType::TicketCommented, $message, $actor->id);
+                }
                 if (!$internal) {
                     $this->notifier->notifyCompany($ticket->companyId, $ticket->id, NotificationType::TicketCommented, $message, $actor->id);
                 }
@@ -368,31 +384,41 @@ final class TicketService
             if ($owner->id === $ticket->assignedTo) {
                 throw new BusinessRuleException("{$owner->name} já é o responsável por este chamado.");
             }
-            $this->moveTo($actor, $ticket, $owner, "Chamado transferido de {$this->ownerName($ticket)} para {$owner->name}");
+            $this->moveTo($actor, $ticket, $owner, "Chamado transferido de {$this->ownerName($ticket)} para {$owner->name}", TicketStatus::inServiceCases());
         });
     }
 
     /**
-     * Antes de desativar alguém ou tirá-lo da equipe de atendimento: os chamados em atendimento
-     * dele passam para quem está fazendo a mudança (dentro da transação de quem chama).
+     * Antes de desativar alguém ou tirá-lo da equipe de atendimento: os chamados que ainda são
+     * dele (em atendimento ou resolvidos esperando o cliente) passam para quem está fazendo a
+     * mudança, dentro da transação de quem chama. Cada chamado é travado antes de mudar, na mesma
+     * ordem de travas dos outros casos de uso (chamado antes de usuário).
      *
      * @return int quantos chamados foram transferidos
      */
     public function transferAllFrom(User $actor, User $from, string $reason): int
     {
-        $ids = $this->tickets->inServiceAssignedTo($from->id);
-        foreach ($ids as $id) {
+        $moved = 0;
+        foreach ($this->tickets->ownedBy($from->id) as $id) {
             $this->tickets->lock($id);
             $ticket = $this->tickets->find($id) ?? throw new NotFoundException();
-            $this->moveTo($actor, $ticket, $actor, "Chamado transferido de {$from->name} para {$actor->name} ({$reason})");
+            // Entre a lista e a trava o chamado pode ter sido encerrado ou transferido: só move o que ainda é dele.
+            if ($ticket->assignedTo !== $from->id || !in_array($ticket->status, TicketStatus::ownedCases(), true)) {
+                continue;
+            }
+            $this->moveTo($actor, $ticket, $actor, "Chamado transferido de {$from->name} para {$actor->name} ({$reason})", TicketStatus::ownedCases());
+            $moved++;
         }
 
-        return count($ids);
+        return $moved;
     }
 
-    private function moveTo(User $actor, Ticket $ticket, User $owner, string $description): void
+    /**
+     * @param list<TicketStatus> $allowed
+     */
+    private function moveTo(User $actor, Ticket $ticket, User $owner, string $description, array $allowed): void
     {
-        $this->tickets->reassign($ticket->id, $owner->id);
+        $this->tickets->reassign($ticket->id, $owner->id, $allowed);
         $this->events->record($ticket->id, TicketEventType::Transferred, $description, actorId: $actor->id);
         $this->notifier->notify(
             [$owner->id],
@@ -417,7 +443,8 @@ final class TicketService
         $this->tickets->updatePriority($ticket->id, $priority);
         $description = "Prioridade alterada de {$ticket->priority->label()} para {$priority->label()}";
 
-        if ($ticket->activeWorkOrderId !== null && $this->workOrders->lock($ticket->activeWorkOrderId) === WorkOrderStatus::Available) {
+        $workOrderStatus = $ticket->activeWorkOrderId !== null ? $this->workOrders->lock($ticket->activeWorkOrderId) : null;
+        if ($ticket->activeWorkOrderId !== null && $workOrderStatus === WorkOrderStatus::Available) {
             $createdAt = $this->workOrders->createdAt($ticket->activeWorkOrderId) ?? $this->clock->sql();
             $deadline = $priority->deadlineFrom(new DateTimeImmutable($createdAt));
             // Um prazo que já teria vencido com a nova prioridade passa a contar de agora.
@@ -426,6 +453,10 @@ final class TicketService
             }
             $this->workOrders->reprioritize($ticket->activeWorkOrderId, $priority, $this->clock->sql($deadline));
             $description .= ' (prazo da OS recalculado)';
+        } elseif ($ticket->activeWorkOrderId !== null && $workOrderStatus === WorkOrderStatus::InProgress) {
+            // Técnico já em campo: a OS acompanha a prioridade, mas o prazo combinado com ele não muda.
+            $this->workOrders->reprioritize($ticket->activeWorkOrderId, $priority, null);
+            $description .= ' (prazo da OS mantido: técnico já em atendimento)';
         }
 
         $this->events->record($ticket->id, TicketEventType::PriorityChanged, $description, actorId: $actor->id);

@@ -110,12 +110,13 @@ final class UserService
         }
 
         $this->db->transaction(function () use ($actor, $target, $data, $newPassword): void {
-            if ($target->role === Role::Admin && $data['role'] !== Role::Admin && $target->isActive && $this->users->lockActiveAdmins() <= 1) {
-                throw new BusinessRuleException('O sistema precisa de pelo menos um administrador ativo.');
-            }
+            $this->guardLastAdmin($target, $data['role'] === Role::Admin);
+            // Ordem das travas igual à dos casos de uso de chamado e OS: primeiro os chamados e as OS
+            // da pessoa, depois a linha dela. Assim ninguém espera pelo outro em ordem cruzada.
             if ($data['role'] !== $target->role) {
                 $this->releaseResponsibilities($actor, $target, $data['role'], 'perfil alterado');
             }
+            $this->users->lockForUpdate($target->id) ?? throw new NotFoundException('Usuário não encontrado.');
             $this->users->update($target->id, $data);
             $this->audit->log($actor->id, AuditAction::UserUpdated, "Usuário #{$target->id} ({$data['email']})");
             if ($newPassword !== '') {
@@ -134,8 +135,6 @@ final class UserService
         $this->authorize($actor);
 
         $this->db->transaction(function () use ($actor, $id, $active): void {
-            // Trava os admins antes de conferir a contagem: dois admins não conseguem se desativar ao mesmo tempo.
-            $activeAdmins = $this->users->lockActiveAdmins();
             $target = $this->users->find($id) ?? throw new NotFoundException('Usuário não encontrado.');
             if (!$active) {
                 if ($target->id === $actor->id) {
@@ -144,14 +143,13 @@ final class UserService
                 if ($this->demo->protectsEmail($target->email)) {
                     throw new BusinessRuleException('As contas de demonstração não podem ser desativadas.');
                 }
-                if ($target->role === Role::Admin && $target->isActive && $activeAdmins <= 1) {
-                    throw new BusinessRuleException('O sistema precisa de pelo menos um administrador ativo.');
+                $this->guardLastAdmin($target, keepsAdmin: false);
+                if ($target->isActive) {
+                    // Chamados e OS primeiro, a linha do usuário depois (mesma ordem dos outros casos de uso).
+                    $this->releaseResponsibilities($actor, $target, null, 'usuário desativado');
                 }
             }
-
-            if (!$active && $target->isActive) {
-                $this->releaseResponsibilities($actor, $target, null, 'usuário desativado');
-            }
+            $this->users->lockForUpdate($target->id) ?? throw new NotFoundException('Usuário não encontrado.');
             $this->users->setActive($target->id, $active);
             if (!$active) {
                 $this->sessions->destroyUserSessions($target->id);
@@ -209,6 +207,18 @@ final class UserService
             // Novo id para esta sessão e logout de todos os outros dispositivos.
             $this->auth->rotateAfterPasswordChange($actor->id);
         });
+    }
+
+    /**
+     * Impede que a mudança deixe o sistema sem nenhum administrador ativo. A contagem acontece sob
+     * uma trava consultiva (não trava linhas de usuários), então duas mudanças desse tipo passam uma
+     * de cada vez sem disputar travas com os casos de uso de chamado e OS.
+     */
+    private function guardLastAdmin(User $target, bool $keepsAdmin): void
+    {
+        if ($target->role === Role::Admin && $target->isActive && !$keepsAdmin && $this->users->countActiveAdminsLocked() <= 1) {
+            throw new BusinessRuleException('O sistema precisa de pelo menos um administrador ativo.');
+        }
     }
 
     /**

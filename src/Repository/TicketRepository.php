@@ -76,28 +76,30 @@ final class TicketRepository
     }
 
     /**
-     * Troca o responsável de um chamado em atendimento (transferência ou usuário que saiu da equipe).
+     * Troca o responsável de um chamado que ainda tem dono (transferência ou usuário que saiu da equipe).
+     *
+     * @param list<TicketStatus> $allowed situações em que a troca vale
      */
-    public function reassign(int $id, int $ownerId): void
+    public function reassign(int $id, int $ownerId, array $allowed): void
     {
         $changed = $this->db->execute(
-            'UPDATE tickets SET assigned_to = ?, updated_at = ? WHERE id = ? AND status IN (' . Sql::in(TicketStatus::inServiceCases()) . ')',
+            'UPDATE tickets SET assigned_to = ?, updated_at = ? WHERE id = ? AND status IN (' . Sql::in($allowed) . ')',
             [$ownerId, $this->clock->sql(), $id],
         );
         if ($changed === 0) {
-            throw new BusinessRuleException('O chamado não está mais em atendimento. Atualize a página e confira.');
+            throw new BusinessRuleException('A situação do chamado mudou e ele não pode mais ser transferido. Atualize a página e confira.');
         }
     }
 
     /**
-     * Chamados em atendimento sob responsabilidade do usuário (para transferir antes de desativá-lo).
+     * Chamados que ainda são do usuário (em atendimento ou resolvidos), para transferir antes de desativá-lo.
      *
      * @return list<int>
      */
-    public function inServiceAssignedTo(int $userId): array
+    public function ownedBy(int $userId): array
     {
         $rows = $this->db->fetchAll(
-            'SELECT id FROM tickets WHERE assigned_to = ? AND status IN (' . Sql::in(TicketStatus::inServiceCases()) . ') ORDER BY id',
+            'SELECT id FROM tickets WHERE assigned_to = ? AND status IN (' . Sql::in(TicketStatus::ownedCases()) . ') ORDER BY id',
             [$userId],
         );
 
@@ -109,11 +111,19 @@ final class TicketRepository
      *
      * @return list<int>
      */
-    public function resolvedBefore(string $threshold): array
+    public function resolvedBefore(string $threshold, int $limit): array
     {
+        // "Sem resposta" vale a partir da última mensagem do cliente: quem respondeu pela conversa
+        // (em vez de clicar em Reabrir) ganha de novo o prazo inteiro, e a equipe é avisada.
         $rows = $this->db->fetchAll(
-            'SELECT id FROM tickets WHERE status = ? AND resolved_at < ? ORDER BY resolved_at LIMIT 200',
-            [TicketStatus::Resolved->value, $threshold],
+            "SELECT t.id FROM tickets t
+             WHERE t.status = ? AND t.resolved_at < ?
+               AND NOT EXISTS (
+                   SELECT 1 FROM ticket_comments c JOIN users u ON u.id = c.user_id
+                   WHERE c.ticket_id = t.id AND u.role = 'client' AND c.created_at >= ?
+               )
+             ORDER BY t.resolved_at LIMIT ?",
+            [TicketStatus::Resolved->value, $threshold, $threshold, $limit],
         );
 
         return array_map(static fn (array $r): int => (int) $r['id'], $rows);

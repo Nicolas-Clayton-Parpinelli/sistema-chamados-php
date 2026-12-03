@@ -58,13 +58,13 @@ final class NotificationService
      * Avisa o responsável pelo chamado. Se não houver responsável, ou se ele não estiver mais
      * ativo na equipe de atendimento, o aviso vai para toda a equipe de triagem (nada se perde).
      */
-    public function notifyOwnerOrStaff(?int $ownerId, int $ticketId, NotificationType $type, string $message): void
+    public function notifyOwnerOrStaff(?int $ownerId, int $ticketId, NotificationType $type, string $message, ?int $exceptUserId = null): void
     {
         $owner = $ownerId !== null ? $this->users->find($ownerId) : null;
         if ($owner !== null && $owner->isActive && $owner->role->isStaff()) {
-            $this->notify([$owner->id], $ticketId, $type, $message);
+            $this->notify([$owner->id], $ticketId, $type, $message, $exceptUserId);
         } else {
-            $this->notifyStaff($ticketId, $type, $message);
+            $this->notifyStaff($ticketId, $type, $message, $exceptUserId);
         }
     }
 

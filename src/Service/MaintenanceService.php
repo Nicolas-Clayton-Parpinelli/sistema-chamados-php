@@ -34,6 +34,7 @@ final class MaintenanceService
     public const ESCALATION_MINUTES = 30;
     public const INTERVAL_MINUTES = 5;
     private const KEY = 'maintenance.last_run';
+    private const AUTO_CLOSE_BATCH = 25;
 
     public function __construct(
         private readonly Database $db,
@@ -89,7 +90,9 @@ final class MaintenanceService
     {
         $threshold = $this->clock->sql($this->clock->now()->modify('-' . Limits::AUTO_CLOSE_DAYS . ' days'));
         $count = 0;
-        foreach ($this->tickets->resolvedBefore($threshold) as $ticketId) {
+        // Lote pequeno: a rotina roda a cada 5 minutos depois de uma requisição, então nunca segura
+        // um processo do servidor por muito tempo; o que sobrar fica para a próxima rodada.
+        foreach ($this->tickets->resolvedBefore($threshold, self::AUTO_CLOSE_BATCH) as $ticketId) {
             $count += (int) $this->db->transaction(function () use ($ticketId): bool {
                 if ($this->tickets->lock($ticketId) !== TicketStatus::Resolved) {
                     return false;
@@ -99,7 +102,7 @@ final class MaintenanceService
                 $this->events->record(
                     $ticket->id,
                     TicketEventType::AutoClosed,
-                    'Encerrado automaticamente: ' . Limits::AUTO_CLOSE_DAYS . ' dias sem resposta do cliente depois da solução',
+                    'Encerrado automaticamente: ' . Limits::AUTO_CLOSE_DAYS . ' dias sem resposta do cliente depois da solução ou da última mensagem dele',
                     from: TicketStatus::Resolved,
                     to: TicketStatus::Closed,
                 );
@@ -117,7 +120,7 @@ final class MaintenanceService
         return $count;
     }
 
-    /** OS disponível há mais de 30 minutos sem técnico: avisa atendentes e administradores (uma vez por vez que entra na fila). */
+    /** OS disponível há mais de 30 minutos sem técnico: avisa atendentes e administradores (uma vez a cada entrada na fila). */
     private function escalateUnclaimed(): int
     {
         $threshold = $this->clock->sql($this->clock->now()->modify('-' . self::ESCALATION_MINUTES . ' minutes'));

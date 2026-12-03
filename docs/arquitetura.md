@@ -176,7 +176,7 @@ sequenceDiagram
     B->>DB: BEGIN; FOR UPDATE no mesmo chamado (espera a trava)
     A->>DB: status = in_progress, A vira principal; COMMIT
     DB-->>B: linha liberada; relê a OS já com A na equipe
-    B->>DB: ROLLBACK ("Esta OS não está mais disponível: outro técnico aceitou primeiro.")
+    B->>DB: ROLLBACK (a Policy responde "Esta OS já foi aceita por outro técnico.")
 ```
 
 ## Rotina de manutenção

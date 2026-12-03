@@ -100,12 +100,24 @@ enum TicketStatus: string
     }
 
     /**
-     * Situações em que o chamado tem um responsável da equipe de atendimento.
+     * Situações em que o chamado está em atendimento por alguém da equipe (transferência possível).
      *
      * @return list<self>
      */
     public static function inServiceCases(): array
     {
         return [self::Assumed, self::AwaitingTechnician, self::InProgress];
+    }
+
+    /**
+     * Situações em que o responsável ainda responde pelo chamado: em atendimento ou resolvido
+     * esperando o cliente. Quem sai da equipe passa esses chamados adiante (encerrados e cancelados
+     * guardam o responsável só como histórico; reabertos voltam para a triagem sem dono).
+     *
+     * @return list<self>
+     */
+    public static function ownedCases(): array
+    {
+        return [...self::inServiceCases(), self::Resolved];
     }
 }

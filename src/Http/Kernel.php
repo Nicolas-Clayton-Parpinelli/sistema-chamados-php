@@ -35,7 +35,10 @@ final class Kernel
 {
     private const SENSITIVE_FIELDS = ['password', 'password_confirmation', 'current_password', '_token'];
     private const UNIQUE_VIOLATION = '23505';
+    private const CHECK_VIOLATION = '23514';
     private const LOCK_NOT_AVAILABLE = '55P03';
+    private const SERIALIZATION_FAILURE = '40001';
+    private const DEADLOCK_DETECTED = '40P01';
     private const OLD_INPUT_MAX_FIELDS = 30;
 
     public function __construct(
@@ -141,12 +144,8 @@ final class Kernel
 
     private function handleException(Throwable $e, Request $request, string $requestId): Response
     {
-        if ($e instanceof PDOException && (string) $e->getCode() === self::UNIQUE_VIOLATION) {
-            // Duas pessoas gravando a mesma coisa ao mesmo tempo (ex.: segunda OS ativa para o chamado).
-            $e = new BusinessRuleException('Esta ação acabou de ser feita por outra pessoa. Atualize a página e confira.');
-        } elseif ($e instanceof PDOException && (string) $e->getCode() === self::LOCK_NOT_AVAILABLE) {
-            // Outra transação segurou o registro por mais que o lock_timeout.
-            $e = new BusinessRuleException('Outra pessoa está alterando este registro agora. Tente de novo em alguns segundos.');
+        if ($e instanceof PDOException) {
+            $e = self::concurrencyError($e) ?? $e;
         }
         if (!$e instanceof AppException) {
             return $this->serverError($e, $request, $requestId);
@@ -220,6 +219,40 @@ final class Kernel
         return $request->wantsJson()
             ? Response::json(['error' => $detail, 'request_id' => $requestId], 500)
             : $this->error(500, 'Erro interno', $detail);
+    }
+
+    /**
+     * Erros do PostgreSQL que nascem de duas pessoas agindo ao mesmo tempo viram uma mensagem de
+     * negócio (422) em vez de "erro interno". O erro original continua no log.
+     * - 23505: alguém gravou o mesmo registro antes (ex.: segunda OS ativa para o chamado);
+     * - 23514: um gatilho de regra recusou a mudança (ex.: o técnico foi desativado no meio do aceite).
+     *   As mensagens dos gatilhos já são frases para o usuário; as de CHECK comuns, não;
+     * - 55P03, 40001 e 40P01: trava ocupada ou impasse que continuou depois das novas tentativas.
+     */
+    private static function concurrencyError(PDOException $e): ?BusinessRuleException
+    {
+        $state = (string) $e->getCode();
+        if (!in_array($state, [self::UNIQUE_VIOLATION, self::CHECK_VIOLATION, self::LOCK_NOT_AVAILABLE, self::SERIALIZATION_FAILURE, self::DEADLOCK_DETECTED], true)) {
+            return null;
+        }
+        error_log('[concorrencia] ' . $state . ' ' . $e->getMessage());
+
+        return new BusinessRuleException(match ($state) {
+            self::UNIQUE_VIOLATION => 'Esta ação acabou de ser feita por outra pessoa. Atualize a página e confira.',
+            self::CHECK_VIOLATION => self::triggerMessage($e->getMessage())
+                ?? 'Os dados mudaram enquanto a ação era feita e ela não pôde ser concluída. Atualize a página e tente de novo.',
+            default => 'Outra pessoa está alterando estes dados agora. Tente de novo em alguns segundos.',
+        });
+    }
+
+    /** Texto de um RAISE EXCEPTION dos gatilhos ("ERROR:  <frase>"), ou null se for um CHECK comum. */
+    private static function triggerMessage(string $driverMessage): ?string
+    {
+        if (preg_match('/ERROR:\s+(.+?)(?:\n|$)/', $driverMessage, $m) !== 1 || str_contains($m[1], 'violates check constraint')) {
+            return null;
+        }
+
+        return rtrim($m[1], '.') . '.';
     }
 
     private static function title(int $status): string
