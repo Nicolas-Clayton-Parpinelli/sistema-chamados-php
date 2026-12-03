@@ -169,10 +169,13 @@ final class HttpTest extends IntegrationTestCase
         $this->request('POST', '/users', ['_token' => $this->service(Csrf::class)->token(), 'name' => 'Novo', 'email' => 'novo@example.com', 'role' => 'attendant', 'password' => '123'], ['referer' => 'https://app.example/users/new']);
         $page = $this->request('GET', '/users/new');
 
-        self::assertSame(1, preg_match('/<input[^>]*id="password"[^>]*>/', $page->body, $input));
-        self::assertSame(1, substr_count($input[0], 'aria-describedby='), 'Atributo repetido: o leitor de tela anunciaria só um deles.');
-        self::assertStringContainsString('aria-describedby="pw-hint password-error"', $input[0]);
-        self::assertStringContainsString('aria-invalid="true"', $input[0]);
+        if (preg_match('/<input[^>]*id="password"[^>]*>/', $page->body, $match) !== 1) {
+            self::fail('Campo de senha não encontrado.');
+        }
+        $input = $match[0];
+        self::assertSame(1, substr_count($input, 'aria-describedby='), 'Atributo repetido: o leitor de tela anunciaria só um deles.');
+        self::assertStringContainsString('aria-describedby="pw-hint password-error"', $input);
+        self::assertStringContainsString('aria-invalid="true"', $input);
         self::assertSame([], Html::duplicateAttributes($page->body));
     }
 
