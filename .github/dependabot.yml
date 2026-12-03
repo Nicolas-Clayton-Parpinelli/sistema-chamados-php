@@ -17,8 +17,17 @@ updates:
     groups:
       ferramentas-de-desenvolvimento:
         dependency-type: development
+    # Versão major de ferramenta muda a API (ex.: PHPUnit 11 → 13) e exige migrar os testes à mão.
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
 
   - package-ecosystem: docker
     directory: /
     schedule:
       interval: weekly
+    # A versão do PHP (8.3, a mesma do composer.json e do CI) muda por decisão, não por PR automático;
+    # o Dependabot continua trazendo as correções da 8.3.
+    ignore:
+      - dependency-name: php
+        update-types: ['version-update:semver-major', 'version-update:semver-minor']
