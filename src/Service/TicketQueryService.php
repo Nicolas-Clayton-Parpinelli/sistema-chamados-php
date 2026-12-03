@@ -5,9 +5,10 @@ declare(strict_types=1);
 namespace App\Service;
 
 use App\Domain\Role;
-use App\Domain\Ticket;
+use App\Domain\TicketFilters;
+use App\Domain\TicketStatus;
 use App\Domain\User;
-use App\Domain\WorkOrder;
+use App\Exception\NotFoundException;
 use App\Repository\AttachmentRepository;
 use App\Repository\CommentRepository;
 use App\Repository\TicketEventRepository;
@@ -19,15 +20,18 @@ use App\Support\Paginator;
 
 /**
  * Leituras das telas de chamado (listagem e detalhe). Fica separado de TicketService,
- * que só cuida das ações que mudam dados.
+ * que só cuida das ações que mudam dados. O que sai daqui já está filtrado para quem vê:
+ * o cliente não recebe notas internas, eventos de bastidor, orientações da OS nem telefones.
  */
 final class TicketQueryService
 {
     public const PER_PAGE = 15;
 
+    /** Situações contadas nas abas e nos painéis. */
+    private const COUNTED = [TicketStatus::Open, TicketStatus::Reopened, TicketStatus::AwaitingTechnician, TicketStatus::Resolved];
+
     public function __construct(
-        private readonly TicketService $tickets,
-        private readonly TicketRepository $ticketRepository,
+        private readonly TicketRepository $tickets,
         private readonly WorkOrderRepository $workOrders,
         private readonly CommentRepository $comments,
         private readonly AttachmentRepository $attachments,
@@ -37,31 +41,39 @@ final class TicketQueryService
     ) {
     }
 
-    /**
-     * @param array{status?: string, priority?: string, category?: string, search?: string, scope?: string, company_id?: int} $filters
-     * @return array{tickets: list<Ticket>, paginator: Paginator, counts: array<string, int>}
-     */
-    public function list(User $viewer, array $filters, int $page): array
+    public function list(User $viewer, TicketFilters $filters, int $page): TicketList
     {
-        $paginator = new Paginator($this->ticketRepository->count($viewer, $filters), $page, self::PER_PAGE);
+        $paginator = new Paginator($this->tickets->count($viewer, $filters), $page, self::PER_PAGE);
 
-        return [
-            'tickets' => $this->ticketRepository->list($viewer, $filters, $paginator->perPage, $paginator->offset()),
-            'paginator' => $paginator,
-            'counts' => $this->ticketRepository->countByStatus($viewer),
-        ];
+        return new TicketList(
+            tickets: $this->tickets->list($viewer, $filters, $paginator->perPage, $paginator->offset()),
+            paginator: $paginator,
+            counts: $this->counts($viewer),
+        );
+    }
+
+    /**
+     * @return array<string, int> situação => quantidade (aberto, reaberto, aguardando técnico, resolvido)
+     */
+    public function counts(User $viewer): array
+    {
+        return $this->tickets->countByStatus($viewer, self::COUNTED);
     }
 
     public function details(User $viewer, int $ticketId): TicketDetails
     {
-        $ticket = $this->tickets->get($viewer, $ticketId);
+        $ticket = $this->tickets->find($ticketId);
+        if ($ticket === null || !$this->policy->viewTicket($viewer, $ticket)) {
+            throw new NotFoundException('Chamado não encontrado.');
+        }
         $internal = $this->policy->seeInternalDetails($viewer);
 
-        // O técnico vê só as OS de que participa ou que estão disponíveis; equipe e cliente veem o histórico todo.
-        $workOrders = array_values(array_filter(
-            $this->workOrders->forTicket($ticket->id),
-            fn (WorkOrder $w): bool => $viewer->role === Role::Client || $this->policy->viewWorkOrder($viewer, $w),
-        ));
+        $workOrders = [];
+        foreach ($this->workOrders->forTicket($ticket->id) as $workOrder) {
+            if ($this->policy->viewWorkOrderOnTicket($viewer, $ticket, $workOrder)) {
+                $workOrders[] = $internal ? $workOrder : $workOrder->forClient();
+            }
+        }
         $active = null;
         foreach ($workOrders as $workOrder) {
             if ($workOrder->status->isActive()) {
@@ -76,8 +88,17 @@ final class TicketQueryService
             comments: $this->comments->forTicket($ticket->id, $internal),
             attachments: $this->attachments->forTicket($ticket->id),
             events: $this->events->forTicket($ticket->id, $internal),
-            technicians: $active !== null && $this->policy->addTechnician($viewer, $active)
-                ? $this->users->activeByRole(Role::Technician)
+            technicians: $active !== null && $this->policy->addTechnician($viewer, $active)->allowed
+                ? array_values(array_filter(
+                    $this->users->activeByRole(Role::Technician),
+                    static fn (User $t): bool => $active->member($t->id) === null,
+                ))
+                : [],
+            staff: $this->policy->transferTicket($viewer, $ticket)->allowed
+                ? array_values(array_filter(
+                    $this->users->activeByRole(Role::Admin, Role::Attendant),
+                    static fn (User $u): bool => $u->id !== $ticket->assignedTo,
+                ))
                 : [],
         );
     }

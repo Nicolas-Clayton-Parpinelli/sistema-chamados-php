@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers;
 
+use App\Domain\ActivityFilter;
+use App\Domain\Role;
+use App\Domain\TicketFilters;
 use App\Exception\AuthorizationException;
 use App\Exception\NotFoundException;
 use App\Http\Request;
@@ -37,9 +40,9 @@ final class UserController extends Controller
     {
         $this->authorizeAdmin();
         $filters = [
-            'search' => mb_substr($request->query('q'), 0, 100),
-            'role' => $request->query('role'),
-            'status' => $request->query('status'),
+            'search' => mb_substr(trim($request->query('q')), 0, TicketFilters::SEARCH_MAX),
+            'role' => Role::tryFrom($request->query('role')),
+            'status' => ActivityFilter::tryFrom($request->query('status')),
         ];
         $paginator = new Paginator($this->users->count($filters), $request->queryInt('page', 1), self::PER_PAGE);
 
@@ -47,7 +50,7 @@ final class UserController extends Controller
             'users' => $this->users->list($filters, $paginator->perPage, $paginator->offset()),
             'paginator' => $paginator,
             'filters' => $filters,
-            'query' => ['q' => $filters['search'], 'role' => $filters['role'], 'status' => $filters['status']],
+            'query' => ['q' => $filters['search'], 'role' => $filters['role']->value ?? '', 'status' => $filters['status']->value ?? ''],
         ]);
     }
 

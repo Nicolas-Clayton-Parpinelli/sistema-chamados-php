@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers;
 
+use App\Exception\AuthorizationException;
 use App\Http\Request;
 use App\Http\Response;
 use App\Repository\ReportRepository;
 use App\Security\Auth;
+use App\Security\Policy;
 use App\Security\Session;
 use App\Support\Config;
 use App\View\View;
@@ -24,12 +26,16 @@ final class ReportController extends Controller
         Auth $auth,
         private readonly ReportRepository $reports,
         private readonly Config $config,
+        private readonly Policy $policy,
     ) {
         parent::__construct($view, $session, $auth);
     }
 
     public function index(Request $request): Response
     {
+        if (!$this->policy->viewReports($this->user())) {
+            throw new AuthorizationException();
+        }
         $days = $request->queryInt('days', self::DEFAULT_DAYS);
         $days = array_key_exists($days, self::PERIODS) ? $days : self::DEFAULT_DAYS;
         $since = $this->reports->periodStart($days, $this->config->timezone);

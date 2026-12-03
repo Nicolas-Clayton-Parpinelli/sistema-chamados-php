@@ -54,11 +54,6 @@ final class AttachmentService
     ) {
     }
 
-    public function maxBytes(): int
-    {
-        return $this->maxBytes;
-    }
-
     /** Valor do atributo accept dos campos de arquivo. */
     public static function acceptAttribute(): string
     {
@@ -146,9 +141,7 @@ final class AttachmentService
             if ($ticket === null || !$this->policy->viewTicket($actor, $ticket)) {
                 throw new NotFoundException('Chamado não encontrado.');
             }
-            if (!$this->policy->uploadAttachment($actor, $ticket)) {
-                throw new BusinessRuleException('Este chamado já foi finalizado e não recebe mais anexos.');
-            }
+            $this->policy->uploadAttachment($actor, $ticket)->authorize();
             $validated = $this->validate($files, $this->attachments->countForTicket($ticketId));
             $this->store($ticket, $actor, $validated);
 

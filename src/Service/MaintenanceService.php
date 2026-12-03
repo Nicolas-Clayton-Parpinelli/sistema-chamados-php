@@ -5,13 +5,17 @@ declare(strict_types=1);
 namespace App\Service;
 
 use App\Database\Database;
+use App\Domain\Limits;
 use App\Domain\NotificationType;
 use App\Domain\TicketEventType;
+use App\Domain\TicketStatus;
 use App\Domain\WorkOrder;
+use App\Exception\NotFoundException;
 use App\Repository\AuditLogRepository;
 use App\Repository\MetaRepository;
 use App\Repository\NotificationRepository;
 use App\Repository\TicketEventRepository;
+use App\Repository\TicketRepository;
 use App\Repository\WorkOrderRepository;
 use App\Security\DatabaseSessionHandler;
 use App\Security\LoginThrottle;
@@ -34,6 +38,7 @@ final class MaintenanceService
     public function __construct(
         private readonly Database $db,
         private readonly WorkOrderRepository $workOrders,
+        private readonly TicketRepository $tickets,
         private readonly TicketEventRepository $events,
         private readonly NotificationService $notifier,
         private readonly NotificationRepository $notifications,
@@ -59,7 +64,7 @@ final class MaintenanceService
     }
 
     /**
-     * @return array{escalated: int, overdue: int, cleaned: int}
+     * @return array{escalated: int, overdue: int, auto_closed: int, cleaned: int}
      */
     public function run(): array
     {
@@ -68,14 +73,51 @@ final class MaintenanceService
         return [
             'escalated' => $this->escalateUnclaimed(),
             'overdue' => $this->notifyOverdue(),
-            'cleaned' => $this->notifications->deleteReadOlderThan($this->clock->sql($now->modify('-90 days')))
-                + $this->auditLogs->deleteOlderThan($this->clock->sql($now->modify('-365 days')))
+            'auto_closed' => $this->autoCloseResolved(),
+            'cleaned' => $this->notifications->deleteReadOlderThan($this->clock->sql($now->modify('-' . Limits::READ_NOTIFICATIONS_RETENTION_DAYS . ' days')))
+                + $this->auditLogs->deleteOlderThan($this->clock->sql($now->modify('-' . Limits::AUDIT_RETENTION_DAYS . ' days')))
                 + $this->throttle->purgeExpired()
                 + $this->sessions->gc(0),
         ];
     }
 
-    /** OS sem técnico há mais de 30 minutos: avisa atendentes e administradores (uma vez por OS). */
+    /**
+     * Chamado resolvido sem resposta do cliente por AUTO_CLOSE_DAYS dias é encerrado automaticamente.
+     * Assim a janela de reabertura passa a contar sempre, e os indicadores não ficam presos em "resolvido".
+     */
+    private function autoCloseResolved(): int
+    {
+        $threshold = $this->clock->sql($this->clock->now()->modify('-' . Limits::AUTO_CLOSE_DAYS . ' days'));
+        $count = 0;
+        foreach ($this->tickets->resolvedBefore($threshold) as $ticketId) {
+            $count += (int) $this->db->transaction(function () use ($ticketId): bool {
+                if ($this->tickets->lock($ticketId) !== TicketStatus::Resolved) {
+                    return false;
+                }
+                $ticket = $this->tickets->find($ticketId) ?? throw new NotFoundException();
+                $this->tickets->transition($ticket->id, TicketStatus::Resolved, TicketStatus::Closed, ['closed_at' => $this->clock->sql()]);
+                $this->events->record(
+                    $ticket->id,
+                    TicketEventType::AutoClosed,
+                    'Encerrado automaticamente: ' . Limits::AUTO_CLOSE_DAYS . ' dias sem resposta do cliente depois da solução',
+                    from: TicketStatus::Resolved,
+                    to: TicketStatus::Closed,
+                );
+                $this->notifier->notifyCompany(
+                    $ticket->companyId,
+                    $ticket->id,
+                    NotificationType::TicketAutoClosed,
+                    "O chamado {$ticket->code()} foi encerrado automaticamente. Se o problema voltar, você pode reabri-lo em até " . Limits::REOPEN_WINDOW_DAYS . ' dias.',
+                );
+
+                return true;
+            });
+        }
+
+        return $count;
+    }
+
+    /** OS disponível há mais de 30 minutos sem técnico: avisa atendentes e administradores (uma vez por vez que entra na fila). */
     private function escalateUnclaimed(): int
     {
         $threshold = $this->clock->sql($this->clock->now()->modify('-' . self::ESCALATION_MINUTES . ' minutes'));

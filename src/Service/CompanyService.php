@@ -39,10 +39,13 @@ final class CompanyService
     {
         $this->authorize($actor);
         $data = $this->validate($input);
-        $id = $this->companies->create($data);
-        $this->audit->log($actor->id, AuditAction::CompanyCreated, "Empresa #{$id} ({$data['name']})");
 
-        return $id;
+        return $this->db->transaction(function () use ($actor, $data): int {
+            $id = $this->companies->create($data);
+            $this->audit->log($actor->id, AuditAction::CompanyCreated, "Empresa #{$id} ({$data['name']})");
+
+            return $id;
+        });
     }
 
     /**
@@ -56,8 +59,10 @@ final class CompanyService
         if ($this->demo->protectsCompany($id) && $data['cnpj'] !== $company->cnpj) {
             throw new BusinessRuleException('O CNPJ das empresas da demonstração não pode ser alterado.');
         }
-        $this->companies->update($id, $data);
-        $this->audit->log($actor->id, AuditAction::CompanyUpdated, "Empresa #{$id} ({$data['name']})");
+        $this->db->transaction(function () use ($actor, $id, $data): void {
+            $this->companies->update($id, $data);
+            $this->audit->log($actor->id, AuditAction::CompanyUpdated, "Empresa #{$id} ({$data['name']})");
+        });
     }
 
     public function setActive(User $actor, int $id, bool $active): void

@@ -35,6 +35,12 @@ try {
             break;
 
         case 'demo:seed':
+            // Apaga todos os dados: só roda com DEMO_MODE=true, ou com --force fora de produção.
+            $force = in_array('--force', $argv, true) && $config->environment !== 'production';
+            if (!$config->demoMode && !$force) {
+                fwrite(STDERR, "demo:seed apaga todos os dados. Use DEMO_MODE=true (ou --force fora de produção).\n");
+                exit(1);
+            }
             $container->get(DemoService::class)->reset();
             echo 'Dados de demonstração criados. Senha das contas: ' . DemoSeeder::PASSWORD . "\n";
             break;
@@ -46,7 +52,13 @@ try {
 
         case 'maintenance:run':
             $result = $container->get(MaintenanceService::class)->run();
-            printf("OS escalonadas: %d | alertas de atraso: %d | registros limpos: %d\n", $result['escalated'], $result['overdue'], $result['cleaned']);
+            printf(
+                "OS escalonadas: %d | alertas de atraso: %d | encerrados automaticamente: %d | registros limpos: %d\n",
+                $result['escalated'],
+                $result['overdue'],
+                $result['auto_closed'],
+                $result['cleaned'],
+            );
             break;
 
         case 'admin:create':
@@ -62,8 +74,13 @@ try {
             echo "Administrador #{$id} criado.\n";
             break;
 
-        default:
+        case 'help':
             echo "Comandos: migrate | demo:seed | demo:reset-if-due | maintenance:run | admin:create\n";
+            break;
+
+        default:
+            fwrite(STDERR, "Comando desconhecido: {$command}\nComandos: migrate | demo:seed | demo:reset-if-due | maintenance:run | admin:create\n");
+            exit(1);
     }
 } catch (ValidationException $e) {
     fwrite(STDERR, implode("\n", $e->errors) . "\n");

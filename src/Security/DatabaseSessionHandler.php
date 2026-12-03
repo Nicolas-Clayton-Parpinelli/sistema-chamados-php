@@ -22,7 +22,14 @@ final class DatabaseSessionHandler implements SessionHandlerInterface, SessionUp
 {
     private const ALIVE = 'last_activity > ? AND created_at > ?';
 
+    /** Atividade só é regravada se a anterior tiver mais que isto: evita um UPDATE por requisição. */
+    private const TOUCH_INTERVAL_SECONDS = 60;
+
     private ?int $userId = null;
+    private bool $skipActivity = false;
+
+    /** @var array<string, string> payload lido no validateId, reaproveitado pelo read (uma consulta só) */
+    private array $loaded = [];
 
     public function __construct(
         private readonly Database $db,
@@ -48,16 +55,36 @@ final class DatabaseSessionHandler implements SessionHandlerInterface, SessionUp
         return true;
     }
 
+    /** Requisições automáticas (contador de notificações) não renovam a inatividade. */
+    public function skipActivityUpdate(): void
+    {
+        $this->skipActivity = true;
+    }
+
     public function validateId(string $id): bool
     {
-        return $this->db->fetchValue(
-            'SELECT 1 FROM sessions WHERE id_hash = ? AND ' . self::ALIVE,
+        $payload = $this->db->fetchValue(
+            'SELECT payload FROM sessions WHERE id_hash = ? AND ' . self::ALIVE,
             [self::hash($id), ...$this->limits()],
-        ) !== null;
+        );
+        if (!is_string($payload)) {
+            unset($this->loaded[$id]);
+
+            return false;
+        }
+        $this->loaded[$id] = $payload;
+
+        return true;
     }
 
     public function read(string $id): string
     {
+        if (isset($this->loaded[$id])) {
+            $payload = $this->loaded[$id];
+            unset($this->loaded[$id]);
+
+            return $payload;
+        }
         $payload = $this->db->fetchValue(
             'SELECT payload FROM sessions WHERE id_hash = ? AND ' . self::ALIVE,
             [self::hash($id), ...$this->limits()],
@@ -80,7 +107,14 @@ final class DatabaseSessionHandler implements SessionHandlerInterface, SessionUp
 
     public function updateTimestamp(string $id, string $data): bool
     {
-        $this->db->execute('UPDATE sessions SET last_activity = ? WHERE id_hash = ?', [$this->clock->sql(), self::hash($id)]);
+        if ($this->skipActivity) {
+            return true;
+        }
+        $now = $this->clock->now();
+        $this->db->execute(
+            'UPDATE sessions SET last_activity = ? WHERE id_hash = ? AND last_activity < ?',
+            [$this->clock->sql($now), self::hash($id), $this->clock->sql($now->modify('-' . self::TOUCH_INTERVAL_SECONDS . ' seconds'))],
+        );
 
         return true;
     }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http;
 
+use App\Support\IpRange;
 use App\Support\UploadedFile;
 
 /**
@@ -34,9 +35,11 @@ final class Request
     }
 
     /**
-     * @param bool $trustProxy true só atrás de um proxy confiável (Render/Cloudflare)
+     * @param bool $trustProxy true só atrás de um proxy confiável (Render, nginx...)
+     * @param list<string> $trustedProxies faixas CIDR de onde os cabeçalhos de encaminhamento são aceitos
+     * @param string $clientIpHeader cabeçalho com o IP do cliente que a borda sempre sobrescreve (ex.: CF-Connecting-IP)
      */
-    public static function fromGlobals(bool $trustProxy = false): self
+    public static function fromGlobals(bool $trustProxy = false, array $trustedProxies = [], string $clientIpHeader = ''): self
     {
         $headers = [];
         foreach ($_SERVER as $key => $value) {
@@ -60,14 +63,13 @@ final class Request
         $path = is_string($path) ? $path : '/';
         $path = '/' . trim((string) preg_replace('#/+#', '/', rawurldecode($path)), '/');
 
-        // Atrás de proxy, o IP real e o protocolo chegam por cabeçalhos. Fora de um proxy confiável o cliente
-        // poderia forjá-los, por isso só valem com TRUST_PROXY=true. No Render a borda é o Cloudflare, que
-        // sobrescreve CF-Connecting-IP; sem ele, usa-se o último IP do X-Forwarded-For (o que o proxy anexou).
-        $ip = (string) ($_SERVER['REMOTE_ADDR'] ?? '127.0.0.1');
+        $remote = (string) ($_SERVER['REMOTE_ADDR'] ?? '127.0.0.1');
         $secure = isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off' && $_SERVER['HTTPS'] !== '';
-        if ($trustProxy) {
-            $forwarded = array_values(array_filter(array_map('trim', explode(',', $headers['x-forwarded-for'] ?? ''))));
-            $ip = $headers['cf-connecting-ip'] ?? ($forwarded !== [] ? $forwarded[count($forwarded) - 1] : $ip);
+        $ip = $remote;
+        // Cabeçalhos de encaminhamento só valem se a conexão veio de um proxy confiável;
+        // vindos direto do cliente, seriam forjáveis.
+        if ($trustProxy && IpRange::containsAny($trustedProxies, $remote)) {
+            $ip = self::clientIp($headers, $trustedProxies, $clientIpHeader) ?? $remote;
             $secure = $secure || ($headers['x-forwarded-proto'] ?? '') === 'https';
         }
 
@@ -86,6 +88,14 @@ final class Request
             ip: filter_var($ip, FILTER_VALIDATE_IP) !== false ? $ip : '0.0.0.0',
             secure: $secure,
         );
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function queryAll(): array
+    {
+        return $this->query;
     }
 
     public function query(string $key, string $default = ''): string
@@ -188,5 +198,27 @@ final class Request
         $query = http_build_query($this->query);
 
         return $this->path . ($query !== '' ? '?' . $query : '');
+    }
+
+    /**
+     * IP do cliente atrás de proxies confiáveis: o cabeçalho da borda, se configurado, ou o
+     * primeiro endereço do X-Forwarded-For que não seja um dos nossos proxies (lido da direita).
+     *
+     * @param array<string, string> $headers
+     * @param list<string> $trustedProxies
+     */
+    private static function clientIp(array $headers, array $trustedProxies, string $clientIpHeader): ?string
+    {
+        $edge = $clientIpHeader !== '' ? trim($headers[strtolower($clientIpHeader)] ?? '') : '';
+        if ($edge !== '' && filter_var($edge, FILTER_VALIDATE_IP) !== false) {
+            return $edge;
+        }
+        foreach (array_reverse(array_map('trim', explode(',', $headers['x-forwarded-for'] ?? ''))) as $candidate) {
+            if (filter_var($candidate, FILTER_VALIDATE_IP) !== false && !IpRange::containsAny($trustedProxies, $candidate)) {
+                return $candidate;
+            }
+        }
+
+        return null;
     }
 }

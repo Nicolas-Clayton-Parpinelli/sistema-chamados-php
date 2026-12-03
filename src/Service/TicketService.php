@@ -15,13 +15,13 @@ use App\Domain\TicketEventType;
 use App\Domain\TicketStatus;
 use App\Domain\User;
 use App\Domain\WorkOrderStatus;
-use App\Exception\AuthorizationException;
 use App\Exception\BusinessRuleException;
 use App\Exception\NotFoundException;
 use App\Repository\CommentRepository;
 use App\Repository\CompanyRepository;
 use App\Repository\TicketEventRepository;
 use App\Repository\TicketRepository;
+use App\Repository\UserRepository;
 use App\Repository\WorkOrderRepository;
 use App\Security\Policy;
 use App\Support\Clock;
@@ -31,9 +31,9 @@ use App\Support\Validator;
 use DateTimeImmutable;
 
 /**
- * Casos de uso do chamado. Todos seguem o mesmo roteiro, dentro de uma transação:
+ * Casos de uso do chamado. As ações que mudam a situação seguem o mesmo roteiro, dentro de uma transação:
  *   1. trava o chamado (e só depois a OS, se houver: ordem fixa evita deadlock);
- *   2. relê o chamado travado e confere a permissão na Policy;
+ *   2. relê o chamado travado e confere a permissão na Policy (perfil → 403; situação → 422 com o motivo);
  *   3. muda a situação por TicketRepository::transition() (máquina de estados);
  *   4. registra o evento na linha do tempo e cria as notificações.
  * Se qualquer passo falhar, nada fica gravado pela metade.
@@ -45,6 +45,7 @@ final class TicketService
         private readonly TicketRepository $tickets,
         private readonly WorkOrderRepository $workOrders,
         private readonly CompanyRepository $companies,
+        private readonly UserRepository $users,
         private readonly CommentRepository $comments,
         private readonly TicketEventRepository $events,
         private readonly AttachmentService $attachments,
@@ -74,9 +75,7 @@ final class TicketService
      */
     public function open(User $actor, array $input, array $files = []): int
     {
-        if (!$this->policy->createTicket($actor)) {
-            throw new AuthorizationException();
-        }
+        $this->policy->createTicket($actor)->authorize();
 
         $v = $this->contentValidator($input);
         $v->field('priority', 'a prioridade')->required()->oneOf(Priority::class);
@@ -84,11 +83,6 @@ final class TicketService
             $v->field('company_id', 'a empresa')->required();
         }
         $v->assertValid();
-
-        $since = $this->clock->sql($this->clock->now()->modify('-1 hour'));
-        if ($this->tickets->countOpenedBySince($actor->id, $since) >= $this->config->ticketsPerHour) {
-            throw new BusinessRuleException('Você abriu muitos chamados na última hora. Aguarde um pouco ou complemente um chamado já aberto.');
-        }
 
         $companyId = $actor->role === Role::Client ? (int) $actor->companyId : (int) $v->get('company_id');
         $company = $this->companies->find($companyId);
@@ -100,6 +94,12 @@ final class TicketService
         $validatedFiles = $this->attachments->validate($files);
 
         return $this->db->transaction(function () use ($actor, $v, $company, $validatedFiles): int {
+            // Contagem e gravação na mesma transação, com trava por usuário: dois envios simultâneos não furam o limite.
+            $this->db->lockKey('tickets.hourly', $actor->id);
+            $since = $this->clock->sql($this->clock->now()->modify('-1 hour'));
+            if ($this->tickets->countOpenedBySince($actor->id, $since) >= $this->config->ticketsPerHour) {
+                throw new BusinessRuleException('Você abriu muitos chamados na última hora. Aguarde um pouco ou complemente um chamado já aberto.');
+            }
             $id = $this->tickets->create([
                 'company_id' => $company->id,
                 'opened_by' => $actor->id,
@@ -135,9 +135,7 @@ final class TicketService
 
         $this->db->transaction(function () use ($actor, $ticketId, $v): void {
             $ticket = $this->lockAndGet($actor, $ticketId);
-            if (!$this->policy->editTicket($actor, $ticket)) {
-                throw new BusinessRuleException('Este chamado não pode mais ser editado.');
-            }
+            $this->policy->editTicket($actor, $ticket)->authorize();
 
             $this->tickets->updateContent($ticket->id, [
                 'title' => $v->get('title'),
@@ -148,7 +146,7 @@ final class TicketService
             $this->events->record($ticket->id, TicketEventType::Edited, 'Dados do chamado atualizados', actorId: $actor->id);
 
             $newPriority = Priority::tryFrom($v->get('priority'));
-            if ($newPriority !== null && $newPriority !== $ticket->priority && $this->policy->changePriority($actor, $ticket)) {
+            if ($newPriority !== null && $newPriority !== $ticket->priority && $this->policy->changePriority($actor, $ticket)->allowed) {
                 $this->changePriority($actor, $ticket, $newPriority);
             }
 
@@ -169,9 +167,7 @@ final class TicketService
     {
         $this->db->transaction(function () use ($actor, $ticketId): void {
             $ticket = $this->lockAndGet($actor, $ticketId);
-            if (!$this->policy->assumeTicket($actor, $ticket)) {
-                throw new BusinessRuleException('Este chamado já foi assumido por outra pessoa.');
-            }
+            $this->policy->assumeTicket($actor, $ticket)->authorize();
             $this->tickets->transition($ticket->id, $ticket->status, TicketStatus::Assumed, [
                 'assigned_to' => $actor->id,
                 // O tempo de primeira resposta conta a partir da primeira vez que alguém assumiu.
@@ -200,9 +196,7 @@ final class TicketService
 
         $this->db->transaction(function () use ($actor, $ticketId, $resolution): void {
             $ticket = $this->lockAndGet($actor, $ticketId);
-            if (!$this->policy->resolveRemotely($actor, $ticket)) {
-                throw new BusinessRuleException('Só é possível resolver sem OS um chamado em triagem.');
-            }
+            $this->policy->resolveRemotely($actor, $ticket)->authorize();
             $this->tickets->transition($ticket->id, $ticket->status, TicketStatus::Resolved, [
                 'resolution' => $resolution,
                 'resolved_at' => $this->clock->sql(),
@@ -230,9 +224,7 @@ final class TicketService
 
         $this->db->transaction(function () use ($actor, $ticketId, $reason): void {
             $ticket = $this->lockAndGet($actor, $ticketId);
-            if (!$this->policy->cancelTicket($actor, $ticket)) {
-                throw new BusinessRuleException('Este chamado não pode mais ser cancelado.');
-            }
+            $this->policy->cancelTicket($actor, $ticket)->authorize();
 
             $team = [];
             if ($ticket->activeWorkOrderId !== null) {
@@ -280,9 +272,7 @@ final class TicketService
     {
         $this->db->transaction(function () use ($actor, $ticketId): void {
             $ticket = $this->lockAndGet($actor, $ticketId);
-            if (!$this->policy->closeTicket($actor, $ticket)) {
-                throw new BusinessRuleException('Só chamados resolvidos podem ser encerrados.');
-            }
+            $this->policy->closeTicket($actor, $ticket)->authorize();
             $this->tickets->transition($ticket->id, $ticket->status, TicketStatus::Closed, ['closed_at' => $this->clock->sql()]);
             $byClient = $actor->role === Role::Client;
             $this->events->record(
@@ -313,13 +303,7 @@ final class TicketService
 
         $this->db->transaction(function () use ($actor, $ticketId, $reason): void {
             $ticket = $this->lockAndGet($actor, $ticketId);
-            if (!$this->policy->reopenTicket($actor, $ticket)) {
-                throw new BusinessRuleException(
-                    $ticket->status === TicketStatus::Closed
-                        ? 'Chamados encerrados há mais de ' . Limits::REOPEN_WINDOW_DAYS . ' dias não podem ser reabertos. Abra um novo chamado.'
-                        : 'Este chamado não pode ser reaberto.',
-                );
-            }
+            $this->policy->reopenTicket($actor, $ticket)->authorize();
             $this->tickets->transition($ticket->id, $ticket->status, TicketStatus::Reopened, [
                 'resolution' => null,
                 'resolved_at' => null,
@@ -350,9 +334,7 @@ final class TicketService
 
         $this->db->transaction(function () use ($actor, $ticketId, $body, $internal): void {
             $ticket = $this->get($actor, $ticketId);
-            if (!$this->policy->comment($actor, $ticket)) {
-                throw new BusinessRuleException('Chamados cancelados não recebem novos comentários.');
-            }
+            $this->policy->comment($actor, $ticket)->authorize();
             $internal = $internal && $this->policy->seeInternalDetails($actor);
             $this->comments->create($ticket->id, $actor->id, $body, $internal);
 
@@ -369,6 +351,61 @@ final class TicketService
                 }
             }
         });
+    }
+
+    /**
+     * Passa o chamado para outra pessoa da equipe de atendimento (ex.: troca de turno ou férias).
+     */
+    public function transfer(User $actor, int $ticketId, int $newOwnerId): void
+    {
+        $this->db->transaction(function () use ($actor, $ticketId, $newOwnerId): void {
+            $ticket = $this->lockAndGet($actor, $ticketId);
+            $this->policy->transferTicket($actor, $ticket)->authorize();
+            $owner = $this->users->find($newOwnerId);
+            if ($owner === null || !$owner->isActive || !$owner->role->isStaff()) {
+                throw new BusinessRuleException('Escolha uma pessoa ativa da equipe de atendimento.');
+            }
+            if ($owner->id === $ticket->assignedTo) {
+                throw new BusinessRuleException("{$owner->name} já é o responsável por este chamado.");
+            }
+            $this->moveTo($actor, $ticket, $owner, "Chamado transferido de {$this->ownerName($ticket)} para {$owner->name}");
+        });
+    }
+
+    /**
+     * Antes de desativar alguém ou tirá-lo da equipe de atendimento: os chamados em atendimento
+     * dele passam para quem está fazendo a mudança (dentro da transação de quem chama).
+     *
+     * @return int quantos chamados foram transferidos
+     */
+    public function transferAllFrom(User $actor, User $from, string $reason): int
+    {
+        $ids = $this->tickets->inServiceAssignedTo($from->id);
+        foreach ($ids as $id) {
+            $this->tickets->lock($id);
+            $ticket = $this->tickets->find($id) ?? throw new NotFoundException();
+            $this->moveTo($actor, $ticket, $actor, "Chamado transferido de {$from->name} para {$actor->name} ({$reason})");
+        }
+
+        return count($ids);
+    }
+
+    private function moveTo(User $actor, Ticket $ticket, User $owner, string $description): void
+    {
+        $this->tickets->reassign($ticket->id, $owner->id);
+        $this->events->record($ticket->id, TicketEventType::Transferred, $description, actorId: $actor->id);
+        $this->notifier->notify(
+            [$owner->id],
+            $ticket->id,
+            NotificationType::TicketTransferred,
+            "O chamado {$ticket->code()} agora está com você.",
+            $actor->id,
+        );
+    }
+
+    private function ownerName(Ticket $ticket): string
+    {
+        return $ticket->assignedToName ?? 'ninguém';
     }
 
     /**
@@ -395,7 +432,8 @@ final class TicketService
     }
 
     /**
-     * Trava o chamado e devolve a versão travada, já conferindo se o usuário pode vê-lo.
+     * Trava o chamado e devolve a versão travada, já conferindo se o usuário pode vê-lo
+     * (quem não pode ver recebe 404: a resposta não confirma que o chamado existe).
      */
     private function lockAndGet(User $actor, int $ticketId): Ticket
     {

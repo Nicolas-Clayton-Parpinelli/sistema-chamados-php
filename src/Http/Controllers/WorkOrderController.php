@@ -7,6 +7,7 @@ namespace App\Http\Controllers;
 use App\Domain\DepartureOutcome;
 use App\Domain\Role;
 use App\Domain\WorkOrder;
+use App\Domain\WorkOrderFilters;
 use App\Exception\AuthorizationException;
 use App\Http\Request;
 use App\Http\Response;
@@ -52,14 +53,13 @@ final class WorkOrderController extends Controller
             ]);
         }
 
-        $filters = ['status' => $request->query('status', 'active'), 'search' => mb_substr($request->query('q'), 0, 100)];
+        $filters = WorkOrderFilters::fromQuery($request->queryAll());
         $paginator = new Paginator($this->workOrders->count($filters), $request->queryInt('page', 1), self::PER_PAGE);
 
         return $this->render('pages/work_orders/index', [
             'workOrders' => $this->workOrders->list($filters, $paginator->perPage, $paginator->offset()),
             'paginator' => $paginator,
             'filters' => $filters,
-            'query' => ['status' => $filters['status'], 'q' => $filters['search']],
         ]);
     }
 
@@ -120,6 +120,14 @@ final class WorkOrderController extends Controller
             : 'Sua parte foi registrada. A OS fecha quando toda a equipe concluir.');
     }
 
+    public function finish(Request $request): Response
+    {
+        $id = $request->paramInt('id');
+        $this->service->finishByStaff($this->user(), $id, $request->input('justification'));
+
+        return $this->toTicket($id, 'OS concluída pela equipe de atendimento. O cliente foi avisado.');
+    }
+
     public function cancel(Request $request): Response
     {
         $id = $request->paramInt('id');
@@ -140,7 +148,7 @@ final class WorkOrderController extends Controller
         return match ($outcome) {
             DepartureOutcome::Continues => 'A OS segue com o restante da equipe.',
             DepartureOutcome::ReturnedToQueue => 'Ninguém ficou na equipe: a OS voltou a ficar disponível para os técnicos.',
-            DepartureOutcome::Finished => 'Os técnicos restantes já tinham concluído: a OS foi finalizada.',
+            DepartureOutcome::AwaitingDecision => 'Quem ficou já tinha concluído: chame um substituto ou conclua a OS com justificativa.',
         };
     }
 }

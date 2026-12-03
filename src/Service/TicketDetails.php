@@ -23,6 +23,7 @@ final class TicketDetails
      * @param list<Attachment> $attachments
      * @param list<TicketEvent> $events
      * @param list<User> $technicians técnicos ativos que podem ser chamados como apoio
+     * @param list<User> $staff pessoas da equipe para quem o chamado pode ser transferido
      */
     public function __construct(
         public readonly Ticket $ticket,
@@ -32,6 +33,7 @@ final class TicketDetails
         public readonly array $attachments,
         public readonly array $events,
         public readonly array $technicians,
+        public readonly array $staff = [],
     ) {
     }
 }

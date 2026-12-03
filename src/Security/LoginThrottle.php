@@ -36,7 +36,33 @@ final class LoginThrottle
      */
     public function lockedFor(string $email, string $ip): int
     {
-        $keys = array_keys($this->keys($email, $ip));
+        return $this->lockedForKeys(array_keys($this->keys($email, $ip)));
+    }
+
+    /**
+     * Mesmo controle para uma ação sensível de uma conta já logada (ex.: conferir a senha atual
+     * na troca de senha), para quem pegar uma sessão aberta não testar senhas à vontade.
+     */
+    public function lockedForAccount(string $action, int $userId): int
+    {
+        return $this->lockedForKeys([self::accountKey($action, $userId)]);
+    }
+
+    public function hitAccount(string $action, int $userId): bool
+    {
+        return $this->hitKeys([self::accountKey($action, $userId) => self::MAX_PER_PAIR]);
+    }
+
+    public function clearAccount(string $action, int $userId): void
+    {
+        $this->db->execute('DELETE FROM login_throttle WHERE throttle_key = ?', [self::accountKey($action, $userId)]);
+    }
+
+    /**
+     * @param list<string> $keys
+     */
+    private function lockedForKeys(array $keys): int
+    {
         $until = $this->db->fetchValue(
             'SELECT max(locked_until) FROM login_throttle WHERE throttle_key = ANY (?::text[]) AND locked_until > ?',
             ['{' . implode(',', $keys) . '}', $this->clock->sql()],
@@ -54,12 +80,20 @@ final class LoginThrottle
      */
     public function hit(string $email, string $ip): bool
     {
+        return $this->hitKeys($this->keys($email, $ip));
+    }
+
+    /**
+     * @param array<string, int> $keys chave => limite
+     */
+    private function hitKeys(array $keys): bool
+    {
         $now = $this->clock->now();
         $windowStart = $this->clock->sql($now->modify('-' . self::WINDOW_SECONDS . ' seconds'));
         $lockUntil = $this->clock->sql($now->modify('+' . self::LOCK_SECONDS . ' seconds'));
         $locked = false;
 
-        foreach ($this->keys($email, $ip) as $key => $max) {
+        foreach ($keys as $key => $max) {
             $attempts = (int) $this->db->fetchValue(
                 'INSERT INTO login_throttle (throttle_key, attempts, window_start) VALUES (:key, 1, :now)
                  ON CONFLICT (throttle_key) DO UPDATE SET
@@ -106,6 +140,11 @@ final class LoginThrottle
         }
 
         return $keys;
+    }
+
+    private static function accountKey(string $action, int $userId): string
+    {
+        return "account:{$action}:{$userId}";
     }
 
     private static function normalize(string $email): string

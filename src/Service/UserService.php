@@ -17,6 +17,7 @@ use App\Repository\UserRepository;
 use App\Security\Auth;
 use App\Security\DatabaseSessionHandler;
 use App\Security\DemoGuard;
+use App\Security\LoginThrottle;
 use App\Security\Policy;
 use App\Support\Validator;
 
@@ -26,6 +27,8 @@ use App\Support\Validator;
  */
 final class UserService
 {
+    private const PASSWORD_CHANGE = 'password-change';
+
     public function __construct(
         private readonly Database $db,
         private readonly UserRepository $users,
@@ -35,6 +38,9 @@ final class UserService
         private readonly DemoGuard $demo,
         private readonly DatabaseSessionHandler $sessions,
         private readonly Auth $auth,
+        private readonly TicketService $tickets,
+        private readonly WorkOrderService $workOrders,
+        private readonly LoginThrottle $throttle,
     ) {
     }
 
@@ -49,10 +55,12 @@ final class UserService
         $v->assertValid();
         $data = $this->payload($v);
 
-        $id = $this->users->create($data + ['password_hash' => password_hash($v->get('password'), PASSWORD_DEFAULT)]);
-        $this->audit->log($actor->id, AuditAction::UserCreated, "Usuário #{$id} ({$data['email']}, {$data['role']->label()})");
+        return $this->db->transaction(function () use ($actor, $data, $v): int {
+            $id = $this->users->create($data + ['password_hash' => password_hash($v->get('password'), PASSWORD_DEFAULT)]);
+            $this->audit->log($actor->id, AuditAction::UserCreated, "Usuário #{$id} ({$data['email']}, {$data['role']->label()})");
 
-        return $id;
+            return $id;
+        });
     }
 
     /**
@@ -60,26 +68,24 @@ final class UserService
      */
     public function createFirstAdmin(string $name, string $email, string $password): int
     {
-        $v = new Validator(['name' => $name, 'email' => $email, 'password' => $password, 'password_confirmation' => $password]);
-        $v->field('name', 'o nome')->required()->length(Limits::NAME_MIN, Limits::NAME_MAX);
-        $v->field('email', 'o e-mail')->required()->email();
-        $v->field('password', 'a senha')->required()->password('password_confirmation');
-        if ($this->users->emailExists($v->get('email'))) {
-            $v->fail('email', 'Já existe um usuário com este e-mail.');
-        }
-        $v->assertValid();
-
-        $id = $this->users->create([
-            'name' => $v->get('name'),
-            'email' => $v->get('email'),
-            'password_hash' => password_hash($v->get('password'), PASSWORD_DEFAULT),
-            'role' => Role::Admin,
-            'company_id' => null,
-            'phone' => null,
+        // Mesmas regras da tela de usuários (validator()), com o perfil fixo em administrador.
+        $v = $this->validator([
+            'name' => $name,
+            'email' => $email,
+            'role' => Role::Admin->value,
+            'password' => $password,
+            'password_confirmation' => $password,
         ]);
-        $this->audit->log(null, AuditAction::UserCreated, "Administrador #{$id} criado pelo terminal");
+        $v->field('password', 'a senha')->required()->password('password_confirmation');
+        $v->assertValid();
+        $data = $this->payload($v);
 
-        return $id;
+        return $this->db->transaction(function () use ($data, $v): int {
+            $id = $this->users->create($data + ['password_hash' => password_hash($v->get('password'), PASSWORD_DEFAULT)]);
+            $this->audit->log(null, AuditAction::UserCreated, "Administrador #{$id} criado pelo terminal");
+
+            return $id;
+        });
     }
 
     /**
@@ -104,6 +110,12 @@ final class UserService
         }
 
         $this->db->transaction(function () use ($actor, $target, $data, $newPassword): void {
+            if ($target->role === Role::Admin && $data['role'] !== Role::Admin && $target->isActive && $this->users->lockActiveAdmins() <= 1) {
+                throw new BusinessRuleException('O sistema precisa de pelo menos um administrador ativo.');
+            }
+            if ($data['role'] !== $target->role) {
+                $this->releaseResponsibilities($actor, $target, $data['role'], 'perfil alterado');
+            }
             $this->users->update($target->id, $data);
             $this->audit->log($actor->id, AuditAction::UserUpdated, "Usuário #{$target->id} ({$data['email']})");
             if ($newPassword !== '') {
@@ -137,6 +149,9 @@ final class UserService
                 }
             }
 
+            if (!$active && $target->isActive) {
+                $this->releaseResponsibilities($actor, $target, null, 'usuário desativado');
+            }
             $this->users->setActive($target->id, $active);
             if (!$active) {
                 $this->sessions->destroyUserSessions($target->id);
@@ -170,11 +185,16 @@ final class UserService
         if ($this->demo->protectsEmail($actor->email)) {
             throw new BusinessRuleException('A senha das contas de demonstração não pode ser alterada.');
         }
+        $locked = $this->throttle->lockedForAccount(self::PASSWORD_CHANGE, $actor->id);
+        if ($locked > 0) {
+            throw new BusinessRuleException('Muitas tentativas com a senha atual errada. Tente de novo em ' . (int) ceil($locked / 60) . ' min.');
+        }
         $v = new Validator($input);
         $v->field('current_password', 'a senha atual')->required();
         $v->field('password', 'a nova senha')->required()->password('password_confirmation');
         if (strlen($v->get('current_password')) > Limits::PASSWORD_INPUT_MAX_BYTES
             || !password_verify($v->get('current_password'), (string) $this->users->passwordHash($actor->id))) {
+            $this->throttle->hitAccount(self::PASSWORD_CHANGE, $actor->id);
             $v->fail('current_password', 'A senha atual está incorreta.');
         }
         if ($v->get('password') !== '' && $v->get('password') === $v->get('current_password')) {
@@ -182,10 +202,28 @@ final class UserService
         }
         $v->assertValid();
 
-        $this->users->updatePassword($actor->id, password_hash($v->get('password'), PASSWORD_DEFAULT));
-        $this->audit->log($actor->id, AuditAction::PasswordChanged);
-        // Novo id para esta sessão e logout de todos os outros dispositivos.
-        $this->auth->rotateAfterPasswordChange($actor->id);
+        $this->db->transaction(function () use ($actor, $v): void {
+            $this->users->updatePassword($actor->id, password_hash($v->get('password'), PASSWORD_DEFAULT));
+            $this->throttle->clearAccount(self::PASSWORD_CHANGE, $actor->id);
+            $this->audit->log($actor->id, AuditAction::PasswordChanged);
+            // Novo id para esta sessão e logout de todos os outros dispositivos.
+            $this->auth->rotateAfterPasswordChange($actor->id);
+        });
+    }
+
+    /**
+     * Antes de tirar alguém da função (desativar ou trocar o perfil): os chamados em atendimento
+     * dele passam para quem está fazendo a mudança e ele sai das OS em andamento, com as regras
+     * normais de continuidade da equipe. Nada fica parado esperando quem não está mais lá.
+     */
+    private function releaseResponsibilities(User $actor, User $target, ?Role $newRole, string $reason): void
+    {
+        if ($target->role->isStaff() && ($newRole === null || !$newRole->isStaff())) {
+            $this->tickets->transferAllFrom($actor, $target, $reason);
+        }
+        if ($target->role === Role::Technician && $newRole !== Role::Technician) {
+            $this->workOrders->releaseTechnician($actor, $target, ucfirst($reason));
+        }
     }
 
     public function isProtected(User $user): bool

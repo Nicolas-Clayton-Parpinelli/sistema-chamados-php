@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace App\Http\Controllers;
 
 use App\Domain\Role;
-use App\Exception\AuthorizationException;
-use App\Exception\BusinessRuleException;
+use App\Domain\TicketFilters;
+use App\Domain\TicketListView;
 use App\Http\Request;
 use App\Http\Response;
 use App\Repository\CompanyRepository;
@@ -34,19 +34,15 @@ final class TicketController extends Controller
     public function index(Request $request): Response
     {
         $user = $this->user();
-        $filters = [
-            'status' => $request->query('status', $user->role === Role::Client ? '' : 'active'),
-            'priority' => $request->query('priority'),
-            'category' => $request->query('category'),
-            'search' => mb_substr($request->query('q'), 0, 100),
-            'scope' => $request->query('scope'),
-            'company_id' => $user->role->isStaff() ? $request->queryInt('company') : 0,
-        ];
+        $filters = TicketFilters::fromQuery(
+            $request->queryAll(),
+            $user->role === Role::Client ? TicketListView::All : TicketListView::Active,
+            allowCompany: $user->role->isStaff(),
+        );
 
-        return $this->render('pages/tickets/index', $this->queries->list($user, $filters, $request->queryInt('page', 1)) + [
+        return $this->render('pages/tickets/index', [
+            'list' => $this->queries->list($user, $filters, $request->queryInt('page', 1)),
             'filters' => $filters,
-            'query' => ['status' => $filters['status'], 'priority' => $filters['priority'], 'category' => $filters['category'],
-                'q' => $filters['search'], 'scope' => $filters['scope'], 'company' => $filters['company_id']],
             'companies' => $user->role->isStaff() ? $this->companies->allActive() : [],
         ]);
     }
@@ -54,9 +50,7 @@ final class TicketController extends Controller
     public function create(Request $request): Response
     {
         $user = $this->user();
-        if (!$this->policy->createTicket($user)) {
-            throw new AuthorizationException();
-        }
+        $this->policy->createTicket($user)->authorize();
 
         return $this->render('pages/tickets/form', [
             'ticket' => null,
@@ -82,9 +76,7 @@ final class TicketController extends Controller
     {
         $user = $this->user();
         $ticket = $this->service->get($user, $request->paramInt('id'));
-        if (!$this->policy->editTicket($user, $ticket)) {
-            throw new BusinessRuleException('Este chamado não pode mais ser editado.');
-        }
+        $this->policy->editTicket($user, $ticket)->authorize();
 
         return $this->render('pages/tickets/form', ['ticket' => $ticket, 'companies' => []]);
     }
@@ -103,6 +95,14 @@ final class TicketController extends Controller
         $this->service->assume($this->user(), $id);
 
         return $this->redirect("/tickets/{$id}", 'Chamado assumido. Agora ele está com você.');
+    }
+
+    public function transfer(Request $request): Response
+    {
+        $id = $request->paramInt('id');
+        $this->service->transfer($this->user(), $id, $request->inputInt('owner_id'));
+
+        return $this->redirect("/tickets/{$id}", 'Chamado transferido. A nova pessoa responsável foi avisada.');
     }
 
     public function resolve(Request $request): Response

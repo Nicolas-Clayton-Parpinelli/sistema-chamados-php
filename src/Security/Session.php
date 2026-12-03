@@ -22,7 +22,8 @@ final class Session
             return;
         }
         session_set_save_handler($handler, true);
-        session_name('chamados_sid');
+        // Em HTTPS o prefixo __Host- obriga o navegador a exigir Secure, Path=/ e nenhum Domain.
+        session_name($secure ? '__Host-chamados_sid' : 'chamados_sid');
         session_set_cookie_params([
             'lifetime' => 0,
             'path' => '/',
@@ -112,11 +113,27 @@ final class Session
         $this->set('_flash.new', []);
     }
 
-    /** Grava a sessão agora e libera a linha (usado antes das tarefas de segundo plano). */
+    /**
+     * Grava a sessão e libera a linha. Sessão sem nada útil (visitante anônimo que só abriu uma
+     * página, sem formulário nem aviso) é descartada: robô nenhum enche a tabela de sessões.
+     */
     public function close(): void
     {
-        if (session_status() === PHP_SESSION_ACTIVE) {
-            session_write_close();
+        if (session_status() !== PHP_SESSION_ACTIVE) {
+            return;
         }
+        if ($this->isDisposable()) {
+            session_abort();
+
+            return;
+        }
+        session_write_close();
+    }
+
+    private function isDisposable(): bool
+    {
+        $meaningful = array_diff_key($this->data, ['_flash.old' => true, '_flash.new' => true]);
+
+        return $meaningful === [] && ($this->data['_flash.new'] ?? []) === [];
     }
 }

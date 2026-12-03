@@ -26,11 +26,6 @@ final class DemoService
     ) {
     }
 
-    public function isEnabled(): bool
-    {
-        return $this->enabled;
-    }
-
     public function reset(): void
     {
         $this->db->transaction(function (): void {

@@ -46,6 +46,7 @@ final class Routes
         $r->get('/tickets/{id}/edit', [TicketController::class, 'edit'], roles: $openers);
         $r->post('/tickets/{id}', [TicketController::class, 'update'], roles: $openers);
         $r->post('/tickets/{id}/assume', [TicketController::class, 'assume'], roles: $staff);
+        $r->post('/tickets/{id}/transfer', [TicketController::class, 'transfer'], roles: $staff);
         $r->post('/tickets/{id}/resolve', [TicketController::class, 'resolve'], roles: $staff);
         $r->post('/tickets/{id}/cancel', [TicketController::class, 'cancel'], roles: $openers);
         $r->post('/tickets/{id}/close', [TicketController::class, 'close'], roles: $openers);
@@ -63,6 +64,7 @@ final class Routes
         $r->post('/work-orders/{id}/technicians/{technician}/remove', [WorkOrderController::class, 'removeTechnician'], roles: $staff);
         $r->post('/work-orders/{id}/leave', [WorkOrderController::class, 'leave'], roles: [Role::Technician]);
         $r->post('/work-orders/{id}/complete', [WorkOrderController::class, 'complete'], roles: [Role::Technician]);
+        $r->post('/work-orders/{id}/finish', [WorkOrderController::class, 'finish'], roles: $staff);
         $r->post('/work-orders/{id}/cancel', [WorkOrderController::class, 'cancel'], roles: $staff);
 
         // Notificações

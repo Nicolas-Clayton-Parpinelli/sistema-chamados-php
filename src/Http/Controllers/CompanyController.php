@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers;
 
+use App\Domain\ActivityFilter;
+use App\Domain\TicketFilters;
 use App\Exception\AuthorizationException;
 use App\Exception\NotFoundException;
 use App\Http\Request;
@@ -34,14 +36,17 @@ final class CompanyController extends Controller
     public function index(Request $request): Response
     {
         $this->authorizeAdmin();
-        $filters = ['search' => mb_substr($request->query('q'), 0, 100), 'status' => $request->query('status')];
+        $filters = [
+            'search' => mb_substr(trim($request->query('q')), 0, TicketFilters::SEARCH_MAX),
+            'status' => ActivityFilter::tryFrom($request->query('status')),
+        ];
         $paginator = new Paginator($this->companies->count($filters), $request->queryInt('page', 1), self::PER_PAGE);
 
         return $this->render('pages/companies/index', [
             'companies' => $this->companies->list($filters, $paginator->perPage, $paginator->offset()),
             'paginator' => $paginator,
             'filters' => $filters,
-            'query' => ['q' => $filters['search'], 'status' => $filters['status']],
+            'query' => ['q' => $filters['search'], 'status' => $filters['status']->value ?? ''],
         ]);
     }
 
