@@ -8,13 +8,17 @@ use RuntimeException;
 
 /**
  * Aplica, em ordem, os arquivos .sql de database/migrations que ainda não rodaram.
- * - Advisory lock: duas instâncias subindo ao mesmo tempo não migram juntas.
+ * - Advisory lock: duas instâncias subindo ao mesmo tempo não migram juntas (a segunda espera).
  * - Uma transação por arquivo: ou a migration entra inteira, ou nada muda.
  * - Checksum: uma migration já aplicada que for editada depois interrompe a inicialização.
+ * - Ordem: uma migration nova com número menor que a última aplicada é recusada (renomeie).
+ * - Tempo: sem o limite de 15 s das requisições; cada arquivo espera no máximo
+ *   MIGRATION_LOCK_TIMEOUT por travas de tabela, para não ficar preso atrás de uma transação longa.
  */
 final class Migrator
 {
     private const LOCK_ID = 727001;
+    private const MIGRATION_LOCK_TIMEOUT = '30s';
 
     public function __construct(
         private readonly Database $db,
@@ -27,6 +31,12 @@ final class Migrator
      */
     public function migrate(): array
     {
+        // A conexão da aplicação tem limites curtos; aqui a segunda instância deve esperar a primeira.
+        $previous = [
+            'lock_timeout' => (string) $this->db->fetchValue('SHOW lock_timeout'),
+            'statement_timeout' => (string) $this->db->fetchValue('SHOW statement_timeout'),
+        ];
+        $this->db->pdo()->exec('SET lock_timeout = 0; SET statement_timeout = 0');
         $this->db->execute('SELECT pg_advisory_lock(?)', [self::LOCK_ID]);
         try {
             $this->db->execute(
@@ -53,13 +63,19 @@ final class Migrator
                 }
             }
 
-            $ran = [];
-            foreach ($files as $version => $file) {
-                if (isset($applied[$version])) {
-                    continue;
+            $pending = array_diff_key($files, $applied);
+            $latest = $applied === [] ? null : max(array_keys($applied));
+            foreach (array_keys($pending) as $version) {
+                if ($latest !== null && strcmp((string) $version, (string) $latest) < 0) {
+                    throw new RuntimeException("A migration {$version} é anterior à última aplicada ({$latest}). Renomeie-a com um número maior.");
                 }
+            }
+
+            $ran = [];
+            foreach ($pending as $version => $file) {
                 $sql = (string) file_get_contents($file);
                 $this->db->transaction(function (Database $db) use ($sql, $version, $file): void {
+                    $db->pdo()->exec("SET LOCAL lock_timeout = '" . self::MIGRATION_LOCK_TIMEOUT . "'");
                     $db->pdo()->exec($sql);
                     $db->execute(
                         'INSERT INTO schema_migrations (version, checksum) VALUES (?, ?)',
@@ -72,6 +88,9 @@ final class Migrator
             return $ran;
         } finally {
             $this->db->execute('SELECT pg_advisory_unlock(?)', [self::LOCK_ID]);
+            foreach ($previous as $setting => $value) {
+                $this->db->fetchValue('SELECT set_config(?, ?, false)', [$setting, $value]);
+            }
         }
     }
 

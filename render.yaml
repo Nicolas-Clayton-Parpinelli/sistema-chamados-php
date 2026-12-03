@@ -1,0 +1,22 @@
+# Blueprint do Render (infraestrutura como código). O serviço atual foi criado pelo painel;
+# este arquivo documenta a configuração e permite recriá-la em "New > Blueprint".
+services:
+  - type: web
+    name: sistema-chamados-php
+    runtime: docker
+    plan: free
+    region: virginia
+    branch: main
+    # Só publica depois que o GitHub Actions passar (testes, PHPStan, estilo e build da imagem).
+    autoDeployTrigger: checksPass
+    healthCheckPath: /health
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: DEMO_MODE
+        value: "true"
+      - key: TRUST_PROXY
+        value: "true"
+      # Conexão do Supabase (session pooler). Valor secreto: preenchido no painel, nunca no repositório.
+      - key: DATABASE_URL
+        sync: false

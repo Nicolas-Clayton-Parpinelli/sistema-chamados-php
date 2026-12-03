@@ -2,6 +2,7 @@
     "name": "nicolas-parpinelli/sistema-chamados-php",
     "description": "Sistema web de chamados de TI e ordens de serviço com quatro perfis de acesso.",
     "type": "project",
+    "license": "proprietary",
     "authors": [
         {
             "name": "Nicolas Parpinelli",
@@ -37,6 +38,10 @@
         "test": "phpunit",
         "analyse": "phpstan analyse --memory-limit=512M",
         "lint": "php-cs-fixer fix --dry-run --diff",
+        "coverage": [
+            "phpunit --coverage-clover build/clover.xml",
+            "php scripts/coverage-check.php build/clover.xml 85"
+        ],
         "fix": "php-cs-fixer fix",
         "check": [
             "@lint",

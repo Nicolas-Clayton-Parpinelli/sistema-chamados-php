@@ -26,5 +26,6 @@ ini_set('display_errors', $config->debug ? '1' : '0');
 error_reporting(E_ALL);
 
 $kernel = Application::container($config)->get(Kernel::class);
-$kernel->handle(Request::fromGlobals($config->trustProxy))->send();
+$request = Request::fromGlobals($config->trustProxy, $config->trustedProxies, $config->clientIpHeader);
+$kernel->handle($request)->send(str_contains($request->header('accept-encoding'), 'gzip'));
 $kernel->terminate();

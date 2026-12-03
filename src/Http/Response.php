@@ -6,6 +6,8 @@ namespace App\Http;
 
 final class Response
 {
+    private const GZIP_MIN_BYTES = 1024;
+
     /**
      * @param array<string, string> $headers
      */
@@ -80,27 +82,41 @@ final class Response
     }
 
     /**
-     * @return array<string, string>
+     * Corpo e cabeçalhos finais: páginas e JSON a partir de 1 KB saem comprimidos (gzip) quando o
+     * navegador aceita. Separado de send() para ser testável sem enviar nada.
+     *
+     * @return array{0: string, 1: array<string, string>}
      */
-    public function headers(): array
+    public function encoded(bool $acceptsGzip): array
     {
-        return $this->headers;
+        $headers = $this->headers;
+        $compressible = preg_match('#^(text/html|application/json)#', (string) $this->header('Content-Type')) === 1;
+        if (!$acceptsGzip || !$compressible || strlen($this->body) < self::GZIP_MIN_BYTES || $this->header('Content-Encoding') !== null) {
+            return [$this->body, $headers + ['Content-Length' => (string) strlen($this->body)]];
+        }
+        $compressed = gzencode($this->body, 6);
+        if ($compressed === false) {
+            return [$this->body, $headers + ['Content-Length' => (string) strlen($this->body)]];
+        }
+
+        return [$compressed, $headers + ['Content-Encoding' => 'gzip', 'Vary' => 'Accept-Encoding', 'Content-Length' => (string) strlen($compressed)]];
     }
 
     /**
-     * Envia a resposta e libera a conexão, para que tarefas do Kernel::terminate() rodem depois
-     * sem atrasar o usuário.
+     * Envia a resposta inteira, com o tamanho exato. Páginas e JSON são comprimidos aqui e não pelo
+     * Apache: assim o navegador recebe tudo e mostra a página mesmo que o PHP continue rodando as
+     * tarefas de fundo (Kernel::terminate). Com PHP-FPM, fastcgi_finish_request() fecha a conexão.
      */
-    public function send(): void
+    public function send(bool $acceptsGzip = false): void
     {
+        [$body, $headers] = $this->encoded($acceptsGzip);
         if (!headers_sent()) {
             http_response_code($this->status);
-            foreach ($this->headers as $name => $value) {
+            foreach ($headers as $name => $value) {
                 header("{$name}: {$value}");
             }
-            header('Content-Length: ' . strlen($this->body));
         }
-        echo $this->body;
+        echo $body;
         if (function_exists('fastcgi_finish_request')) {
             fastcgi_finish_request();
         } else {

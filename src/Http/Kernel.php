@@ -35,6 +35,7 @@ final class Kernel
 {
     private const SENSITIVE_FIELDS = ['password', 'password_confirmation', 'current_password', '_token'];
     private const UNIQUE_VIOLATION = '23505';
+    private const LOCK_NOT_AVAILABLE = '55P03';
     private const OLD_INPUT_MAX_FIELDS = 30;
 
     public function __construct(
@@ -64,11 +65,17 @@ final class Kernel
      */
     public function terminate(): void
     {
-        try {
-            $this->container->get(DemoService::class)->resetIfDue();
-            $this->container->get(MaintenanceService::class)->runIfDue();
-        } catch (Throwable $e) {
-            error_log('[manutencao] ' . $e::class . ': ' . $e->getMessage());
+        // Tarefas independentes: uma falha no reset da demonstração não impede a manutenção.
+        $tasks = [
+            'demo' => fn (): bool => $this->container->get(DemoService::class)->resetIfDue(),
+            'manutencao' => fn (): bool => $this->container->get(MaintenanceService::class)->runIfDue(),
+        ];
+        foreach ($tasks as $name => $task) {
+            try {
+                $task();
+            } catch (Throwable $e) {
+                error_log("[{$name}] " . $e::class . ': ' . $e->getMessage());
+            }
         }
     }
 
@@ -90,7 +97,7 @@ final class Kernel
 
         $auth = $this->container->get(Auth::class);
         if ($request->isPost() && !$this->container->get(Csrf::class)->isValid($request->input('_token'))) {
-            $this->container->get(AuditLogger::class)->log($auth->user()?->id, AuditAction::CsrfFailed, "{$request->method} {$request->path}");
+            $this->container->get(AuditLogger::class)->logThrottled($auth->user()?->id, AuditAction::CsrfFailed, "{$request->method} {$request->path}");
 
             return $request->wantsJson()
                 ? Response::json(['error' => 'Sessão expirada. Atualize a página.'], 419)
@@ -137,6 +144,9 @@ final class Kernel
         if ($e instanceof PDOException && (string) $e->getCode() === self::UNIQUE_VIOLATION) {
             // Duas pessoas gravando a mesma coisa ao mesmo tempo (ex.: segunda OS ativa para o chamado).
             $e = new BusinessRuleException('Esta ação acabou de ser feita por outra pessoa. Atualize a página e confira.');
+        } elseif ($e instanceof PDOException && (string) $e->getCode() === self::LOCK_NOT_AVAILABLE) {
+            // Outra transação segurou o registro por mais que o lock_timeout.
+            $e = new BusinessRuleException('Outra pessoa está alterando este registro agora. Tente de novo em alguns segundos.');
         }
         if (!$e instanceof AppException) {
             return $this->serverError($e, $request, $requestId);
@@ -156,15 +166,20 @@ final class Kernel
 
         $session = $this->container->get(Session::class);
 
-        return match (true) {
-            $e instanceof ValidationException => $this->back($request, function () use ($session, $e, $request): void {
+        // Em GET não há formulário para onde voltar: mostra a página de aviso (nunca redireciona
+        // para a própria URL, o que viraria um laço).
+        if (!$request->isPost() || !($e instanceof ValidationException || $e instanceof BusinessRuleException)) {
+            return $this->error($e->httpStatus(), self::title($e->httpStatus()), $e->getMessage());
+        }
+
+        return $this->back($request, function () use ($session, $e, $request): void {
+            if ($e instanceof ValidationException) {
                 $session->flash('errors', $e->errors);
-                $session->flash('old', self::oldInput($request));
-                $session->flash('error', $e->getMessage());
-            }),
-            $e instanceof BusinessRuleException => $this->back($request, static fn () => $session->flash('error', $e->getMessage())),
-            default => $this->error($e->httpStatus(), self::title($e->httpStatus()), $e->getMessage()),
-        };
+            }
+            // O texto digitado volta para o formulário também quando a regra de negócio recusa.
+            $session->flash('old', self::oldInput($request));
+            $session->flash('error', $e->getMessage());
+        });
     }
 
     /**
@@ -189,7 +204,7 @@ final class Kernel
     {
         try {
             $user = $this->container->get(Auth::class)->user();
-            $this->container->get(AuditLogger::class)->log($user?->id, AuditAction::AccessDenied, "{$request->method} {$request->path}");
+            $this->container->get(AuditLogger::class)->logThrottled($user?->id, AuditAction::AccessDenied, "{$request->method} {$request->path}");
         } catch (Throwable) {
             // Falha ao auditar não pode esconder a resposta 403.
         }

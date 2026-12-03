@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 $finder = PhpCsFixer\Finder::create()
     ->in([__DIR__ . '/src', __DIR__ . '/tests', __DIR__ . '/public'])
-    ->append([__DIR__ . '/bin/console']);
+    ->append([__DIR__ . '/bin/console', __DIR__ . '/scripts/coverage-check.php']);
 
 return (new PhpCsFixer\Config())
     ->setRiskyAllowed(true)
@@ -16,5 +16,7 @@ return (new PhpCsFixer\Config())
         'array_syntax' => ['syntax' => 'short'],
         'single_quote' => true,
         'trailing_comma_in_multiline' => ['elements' => ['arrays', 'arguments', 'parameters']],
+        'no_extra_blank_lines' => ['tokens' => ['extra', 'curly_brace_block', 'parenthesis_brace_block', 'square_brace_block', 'use']],
+        'class_attributes_separation' => ['elements' => ['method' => 'one']],
     ])
     ->setFinder($finder);

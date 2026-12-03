@@ -1,6 +1,7 @@
 # Dependências e caches
 /vendor/
 /.phpunit.cache/
+/build/
 /.php-cs-fixer.cache
 /composer.lock.bak
 
