@@ -145,11 +145,13 @@ final class TicketRepository
         return array_map(Ticket::fromRow(...), $rows);
     }
 
-    public function count(User $viewer, TicketFilters $filters): int
+    /** Quantos chamados a listagem tem, contando no máximo até $limit (ver Paginator::countLimit). */
+    public function count(User $viewer, TicketFilters $filters, int $limit): int
     {
         [$where, $params] = $this->where($viewer, $filters);
+        $params[] = $limit;
 
-        return $this->db->fetchInt("SELECT COUNT(*) FROM tickets t WHERE {$where}", $params);
+        return $this->db->fetchInt("SELECT COUNT(*) FROM (SELECT 1 FROM tickets t WHERE {$where} LIMIT ?) AS found", $params);
     }
 
     /**

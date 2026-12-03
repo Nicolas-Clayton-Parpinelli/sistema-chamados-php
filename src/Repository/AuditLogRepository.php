@@ -6,6 +6,7 @@ namespace App\Repository;
 
 use App\Database\Database;
 use App\Domain\AuditAction;
+use App\Domain\AuditEntry;
 use App\Support\Clock;
 
 final class AuditLogRepository
@@ -31,19 +32,26 @@ final class AuditLogRepository
         );
     }
 
-    /**
-     * Já existe registro desta ação vindo deste IP desde $since? (evita que um robô encha a auditoria)
-     */
-    public function recentFromIp(AuditAction $action, string $ip, string $since): bool
+    /** Esta pessoa já teve esta ação registrada desde $since? (evita encher a auditoria com repetições) */
+    public function recentFromUser(AuditAction $action, int $userId, string $since): bool
     {
         return $this->db->fetchValue(
-            'SELECT 1 FROM audit_logs WHERE action = ? AND ip_address = ?::inet AND created_at >= ? LIMIT 1',
-            [$action->value, $ip, $since],
+            'SELECT 1 FROM audit_logs WHERE action = ? AND user_id = ? AND created_at >= ? LIMIT 1',
+            [$action->value, $userId, $since],
+        ) !== null;
+    }
+
+    /** Registro anônimo desta ação vindo da rede ($network em CIDR, ex.: 203.0.113.9/32 ou 2001:db8::/64). */
+    public function recentFromNetwork(AuditAction $action, string $network, string $since): bool
+    {
+        return $this->db->fetchValue(
+            'SELECT 1 FROM audit_logs WHERE action = ? AND user_id IS NULL AND ip_address <<= ?::cidr AND created_at >= ? LIMIT 1',
+            [$action->value, $network, $since],
         ) !== null;
     }
 
     /**
-     * @return list<array{id: int, action: AuditAction, details: ?string, ip: ?string, user_name: ?string, created_at: string}>
+     * @return list<AuditEntry>
      */
     public function latest(int $limit, int $offset, ?AuditAction $action = null): array
     {
@@ -56,31 +64,24 @@ final class AuditLogRepository
             $params,
         );
 
-        return array_map(static fn (array $r): array => [
-            'id' => (int) $r['id'],
-            'action' => AuditAction::tryFrom((string) $r['action']) ?? AuditAction::AccessDenied,
-            'details' => isset($r['details']) ? (string) $r['details'] : null,
-            'ip' => isset($r['ip']) ? (string) $r['ip'] : null,
-            'user_name' => isset($r['user_name']) ? (string) $r['user_name'] : null,
-            'created_at' => (string) $r['created_at'],
-        ], $rows);
+        return array_map(static fn (array $r): AuditEntry => new AuditEntry(
+            id: (int) $r['id'],
+            action: AuditAction::tryFrom((string) $r['action']),
+            actionCode: (string) $r['action'],
+            details: isset($r['details']) ? (string) $r['details'] : null,
+            ip: isset($r['ip']) ? (string) $r['ip'] : null,
+            userName: isset($r['user_name']) ? (string) $r['user_name'] : null,
+            createdAt: (string) $r['created_at'],
+        ), $rows);
     }
 
-    public function count(?AuditAction $action = null): int
+    /** Quantos registros há, contando no máximo até $limit (ver Paginator::countLimit). */
+    public function count(?AuditAction $action, int $limit): int
     {
-        return $action !== null
-            ? $this->db->fetchInt('SELECT COUNT(*) FROM audit_logs WHERE action = ?', [$action->value])
-            : $this->db->fetchInt('SELECT COUNT(*) FROM audit_logs');
-    }
+        $filter = $action !== null ? 'WHERE action = ?' : '';
+        $params = $action !== null ? [$action->value, $limit] : [$limit];
 
-    /**
-     * @return list<AuditAction>
-     */
-    public function actionsInUse(): array
-    {
-        $rows = $this->db->fetchAll('SELECT DISTINCT action FROM audit_logs ORDER BY action');
-
-        return array_values(array_filter(array_map(static fn (array $r): ?AuditAction => AuditAction::tryFrom((string) $r['action']), $rows)));
+        return $this->db->fetchInt("SELECT COUNT(*) FROM (SELECT 1 FROM audit_logs {$filter} LIMIT ?) AS found", $params);
     }
 
     public function deleteOlderThan(string $threshold): int

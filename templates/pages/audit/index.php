@@ -1,6 +1,6 @@
 <?php
 /** @var App\View\View $view */
-/** @var list<array{id: int, action: App\Domain\AuditAction, details: ?string, ip: ?string, user_name: ?string, created_at: string}> $logs */
+/** @var list<App\Domain\AuditEntry> $logs */
 /** @var App\Support\Paginator $paginator */
 /** @var list<App\Domain\AuditAction> $actions */
 /** @var App\Domain\AuditAction|null $action */
@@ -33,13 +33,13 @@ $view->share('title', 'Auditoria');
                 <thead><tr><th scope="col">Quando</th><th scope="col">Evento</th><th scope="col">Usuário</th><th scope="col" class="hide-sm">Detalhes</th><th scope="col" class="hide-sm">IP</th></tr></thead>
                 <tbody>
                     <?php foreach ($logs as $log):
-                        $when = new DateTimeImmutable((string) $log['created_at']); ?>
+                        $when = new DateTimeImmutable($log->createdAt); ?>
                         <tr>
                             <td class="nowrap"><?= e(format_datetime($when, 'd/m/Y H:i:s')) ?></td>
-                            <td><span class="badge badge--<?= e($log['action']->tone()) ?>"><?= e($log['action']->label()) ?></span></td>
-                            <td><?= isset($log['user_name']) ? e($log['user_name']) : '<span class="muted">—</span>' ?></td>
-                            <td class="hide-sm text-sm"><?= e($log['details'] ?? '') ?></td>
-                            <td class="hide-sm code"><?= e($log['ip'] ?? '') ?></td>
+                            <td><span class="badge badge--<?= e($log->tone()) ?>"><?= e($log->label()) ?></span></td>
+                            <td><?= $log->userName !== null ? e($log->userName) : '<span class="muted">—</span>' ?></td>
+                            <td class="hide-sm text-sm"><?= e($log->details ?? '') ?></td>
+                            <td class="hide-sm code"><?= e($log->ip ?? '') ?></td>
                         </tr>
                     <?php endforeach; ?>
                 </tbody>

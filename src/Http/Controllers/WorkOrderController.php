@@ -54,7 +54,7 @@ final class WorkOrderController extends Controller
         }
 
         $filters = WorkOrderFilters::fromQuery($request->queryAll());
-        $paginator = new Paginator($this->workOrders->count($filters), $request->queryInt('page', 1), self::PER_PAGE);
+        $paginator = new Paginator($this->workOrders->count($filters, Paginator::countLimit(self::PER_PAGE)), $request->queryInt('page', 1), self::PER_PAGE);
 
         return $this->render('pages/work_orders/index', [
             'workOrders' => $this->workOrders->list($filters, $paginator->perPage, $paginator->offset()),

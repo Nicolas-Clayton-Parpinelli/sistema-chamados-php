@@ -113,15 +113,16 @@ final class WorkOrderRepository
      */
     public function forTechnician(int $technicianId, bool $activeOnly, int $limit = 50): array
     {
-        $statusFilter = $activeOnly
-            ? 'AND w.status IN (' . Sql::in(WorkOrderStatus::activeCases()) . ') AND m.status <> ' . Sql::in([MemberStatus::Left])
-            : '';
+        // Subconsulta (e não JOIN): quem saiu e voltou tem duas passagens na mesma OS, e a OS
+        // apareceria duas vezes. Em aberto primeiro, pelo prazo; depois as finalizadas mais recentes.
+        $memberFilter = $activeOnly ? 'AND m.status <> ' . Sql::in([MemberStatus::Left]) : '';
+        $statusFilter = $activeOnly ? 'AND w.is_active' : '';
 
         return $this->hydrate($this->db->fetchAll(
-            self::SELECT . " JOIN work_order_technicians m ON m.work_order_id = w.id AND m.technician_id = ?
-             WHERE TRUE {$statusFilter}
-             ORDER BY w.status IN (" . Sql::in(WorkOrderStatus::activeCases()) . ') DESC, w.deadline_at
-             LIMIT ?',
+            self::SELECT . " WHERE w.id IN (SELECT m.work_order_id FROM work_order_technicians m WHERE m.technician_id = ? {$memberFilter})
+             {$statusFilter}
+             ORDER BY w.is_active DESC, CASE WHEN w.is_active THEN w.deadline_at END, w.id DESC
+             LIMIT ?",
             [$technicianId, $limit],
         ));
     }
@@ -141,13 +142,15 @@ final class WorkOrderRepository
         ));
     }
 
-    public function count(WorkOrderFilters $filters): int
+    /** Quantas OS a listagem tem, contando no máximo até $limit (ver Paginator::countLimit). */
+    public function count(WorkOrderFilters $filters, int $limit): int
     {
         [$where, $params] = $this->filters($filters);
         // As junções só são necessárias quando a busca olha o título do chamado ou a empresa.
         $joins = $filters->search !== '' ? 'JOIN tickets t ON t.id = w.ticket_id JOIN companies c ON c.id = t.company_id' : '';
+        $params[] = $limit;
 
-        return $this->db->fetchInt("SELECT COUNT(*) FROM work_orders w {$joins} WHERE {$where}", $params);
+        return $this->db->fetchInt("SELECT COUNT(*) FROM (SELECT 1 FROM work_orders w {$joins} WHERE {$where} LIMIT ?) AS found", $params);
     }
 
     public function create(int $ticketId, int $createdBy, Priority $priority, string $deadlineAt, ?string $notes): int

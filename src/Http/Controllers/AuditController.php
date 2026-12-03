@@ -35,12 +35,15 @@ final class AuditController extends Controller
             throw new AuthorizationException();
         }
         $action = AuditAction::tryFrom($request->query('action'));
-        $paginator = new Paginator($this->logs->count($action), $request->queryInt('page', 1), self::PER_PAGE);
+        $paginator = new Paginator($this->logs->count($action, Paginator::countLimit(self::PER_PAGE)), $request->queryInt('page', 1), self::PER_PAGE);
+        // O filtro lista as ações que o sistema conhece (sem varrer a tabela atrás das que já apareceram).
+        $actions = AuditAction::cases();
+        usort($actions, static fn (AuditAction $a, AuditAction $b): int => strcmp($a->label(), $b->label()));
 
         return $this->render('pages/audit/index', [
             'logs' => $this->logs->latest($paginator->perPage, $paginator->offset(), $action),
             'paginator' => $paginator,
-            'actions' => $this->logs->actionsInUse(),
+            'actions' => $actions,
             'action' => $action,
             'query' => ['action' => $action->value ?? ''],
         ]);

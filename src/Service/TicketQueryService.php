@@ -43,7 +43,7 @@ final class TicketQueryService
 
     public function list(User $viewer, TicketFilters $filters, int $page): TicketList
     {
-        $paginator = new Paginator($this->tickets->count($viewer, $filters), $page, self::PER_PAGE);
+        $paginator = new Paginator($this->tickets->count($viewer, $filters, Paginator::countLimit(self::PER_PAGE)), $page, self::PER_PAGE);
 
         return new TicketList(
             tickets: $this->tickets->list($viewer, $filters, $paginator->perPage, $paginator->offset()),
