@@ -156,8 +156,8 @@ final class ConcurrencyTest extends IntegrationTestCase
 
         try {
             $this->db->execute(
-                "INSERT INTO work_orders (ticket_id, created_by, priority, deadline_at, created_at, updated_at)
-                 VALUES (?, ?, 'low', now() + interval '1 day', now(), now())",
+                "INSERT INTO work_orders (ticket_id, created_by, priority, deadline_at, created_at, updated_at, available_since)
+                 VALUES (?, ?, 'low', now() + interval '1 day', now(), now(), now())",
                 [$ticketId, $attendant->id],
             );
             self::fail('Índice único parcial deveria recusar a segunda OS ativa');

@@ -78,4 +78,23 @@ final class SupportTest extends TestCase
         self::assertSame($a, $b);
         self::assertSame($a->dependency, $container->get(Fixtures\ServiceA::class));
     }
+
+    public function testLargePagesAreGzippedWithExactLength(): void
+    {
+        $html = '<!doctype html>' . str_repeat('<p>Chamado</p>', 500);
+        $response = Response::html($html);
+
+        [$body, $headers] = $response->encoded(acceptsGzip: true);
+        self::assertSame('gzip', $headers['Content-Encoding'] ?? null);
+        self::assertSame((string) strlen($body), $headers['Content-Length']);
+        self::assertSame($html, gzdecode($body));
+
+        [$plain, $plainHeaders] = $response->encoded(acceptsGzip: false);
+        self::assertSame($html, $plain);
+        self::assertArrayNotHasKey('Content-Encoding', $plainHeaders);
+
+        // Downloads e respostas pequenas saem como estão.
+        [, $fileHeaders] = (new Response(str_repeat('x', 5000), 200, ['Content-Type' => 'application/pdf']))->encoded(true);
+        self::assertArrayNotHasKey('Content-Encoding', $fileHeaders);
+    }
 }

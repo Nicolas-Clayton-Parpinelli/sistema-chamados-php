@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Integration;
 
+use App\Domain\Limits;
 use App\Domain\Role;
 use App\Service\MaintenanceService;
 use App\Service\TicketService;
@@ -27,6 +28,48 @@ final class MaintenanceTest extends IntegrationTestCase
         self::assertSame(1, $maintenance->run()['escalated']);
         self::assertSame(0, $maintenance->run()['escalated'], 'não repete o alerta');
         self::assertSame(1, $this->countRows('notifications', "user_id = ? AND type = 'work_order.escalated'", [$admin->id]));
+    }
+
+    public function testEscalationCountsFromWhenTheWorkOrderReturnedToTheQueue(): void
+    {
+        $attendant = $this->user(Role::Attendant);
+        $technician = $this->user(Role::Technician);
+        $ticketId = $this->service(TicketService::class)->open($this->user(Role::Client), $this->ticketInput(['priority' => 'low']));
+        $this->service(TicketService::class)->assume($attendant, $ticketId);
+        $workOrders = $this->service(WorkOrderService::class);
+        $workOrderId = $workOrders->create($attendant, $ticketId, null);
+        $workOrders->accept($technician, $workOrderId);
+
+        // Horas depois o técnico sai: a OS volta para a fila agora, não "há horas".
+        $this->clock->travel('+3 hours');
+        $workOrders->leave($technician, $workOrderId, 'Precisei atender outra emergência');
+
+        $maintenance = $this->service(MaintenanceService::class);
+        self::assertSame(0, $maintenance->run()['escalated'], 'acabou de voltar para a fila');
+        $this->clock->travel('+31 minutes');
+        self::assertSame(1, $maintenance->run()['escalated']);
+    }
+
+    public function testResolvedTicketsWithoutAnswerAreClosedAfterTheGracePeriod(): void
+    {
+        $client = $this->user(Role::Client);
+        $attendant = $this->user(Role::Attendant);
+        $tickets = $this->service(TicketService::class);
+        $ticketId = $tickets->open($client, $this->ticketInput());
+        $tickets->assume($attendant, $ticketId);
+        $tickets->resolveRemotely($attendant, $ticketId, 'Senha redefinida por acesso remoto.');
+
+        $maintenance = $this->service(MaintenanceService::class);
+        $this->clock->travel('+' . (Limits::AUTO_CLOSE_DAYS - 1) . ' days');
+        self::assertSame(0, $maintenance->run()['auto_closed']);
+        self::assertSame('resolved', $this->ticketStatus($ticketId));
+
+        $this->clock->travel('+1 day +1 minute');
+        self::assertSame(1, $maintenance->run()['auto_closed']);
+        self::assertSame('closed', $this->ticketStatus($ticketId));
+        self::assertSame(1, $this->countRows('ticket_events', "ticket_id = ? AND action = 'ticket.auto_closed'", [$ticketId]));
+        self::assertSame(1, $this->countRows('notifications', "user_id = ? AND type = 'ticket.auto_closed'", [$client->id]));
+        self::assertSame(0, $maintenance->run()['auto_closed'], 'não repete');
     }
 
     public function testWarnsAboutOverdueWorkOrderOnce(): void
@@ -64,8 +107,8 @@ final class MaintenanceTest extends IntegrationTestCase
         $user = $this->user(Role::Attendant);
         $this->db->execute(
             "INSERT INTO notifications (user_id, type, message, read_at, created_at) VALUES
-             (?, 'x', 'antiga e lida', now(), '2025-01-01'), (?, 'x', 'antiga não lida', NULL, '2025-01-01'), (?, 'x', 'recente', now(), now())",
-            [$user->id, $user->id, $user->id],
+             (?, ?, 'antiga e lida', now(), '2025-01-01'), (?, ?, 'antiga não lida', NULL, '2025-01-01'), (?, ?, 'recente', now(), now())",
+            [$user->id, 'ticket.commented', $user->id, 'ticket.commented', $user->id, 'ticket.commented'],
         );
 
         $this->service(MaintenanceService::class)->run();

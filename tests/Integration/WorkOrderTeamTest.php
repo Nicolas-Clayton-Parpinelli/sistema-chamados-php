@@ -50,22 +50,11 @@ final class WorkOrderTeamTest extends IntegrationTestCase
             $this->workOrders->accept($second, $id);
             self::fail('Segundo aceite deveria falhar');
         } catch (BusinessRuleException $e) {
-            self::assertStringContainsString('já foi aceita', $e->getMessage());
+            // Quem perdeu a disputa recebe o motivo (e não um 404), mesmo sem poder ver a OS dos outros.
+            self::assertStringContainsString('outro técnico aceitou primeiro', $e->getMessage());
         }
         self::assertSame(1, $this->countRows('work_order_technicians', 'work_order_id = ?', [$id]));
         self::assertSame('primary', $this->db->fetchValue('SELECT role FROM work_order_technicians WHERE technician_id = ?', [$first->id]));
-    }
-
-    public function testDatabaseGuaranteesSingleActiveWorkOrderPerTicket(): void
-    {
-        $id = $this->openWorkOrder();
-        $ticketId = $this->db->fetchInt('SELECT ticket_id FROM work_orders WHERE id = ?', [$id]);
-
-        $this->expectException(\PDOException::class);
-        $this->db->insert(
-            "INSERT INTO work_orders (ticket_id, created_by, priority, deadline_at) VALUES (?, ?, 'low', now())",
-            [$ticketId, $this->attendant->id],
-        );
     }
 
     public function testPrimaryCanCallSupportButSupportCannot(): void
@@ -148,7 +137,7 @@ final class WorkOrderTeamTest extends IntegrationTestCase
         self::assertSame('completed', $this->workOrderStatus($id));
     }
 
-    public function testRemovingPendingMemberWhenOthersFinishedCompletesWorkOrder(): void
+    public function testRemovingPendingMemberAfterOthersFinishedWaitsForStaffDecision(): void
     {
         $id = $this->openWorkOrder();
         [$primary, $support] = [$this->user(Role::Technician), $this->user(Role::Technician)];
@@ -156,9 +145,33 @@ final class WorkOrderTeamTest extends IntegrationTestCase
         $this->workOrders->addTechnician($primary, $id, $support->id);
         $this->workOrders->completePart($primary, $id, 'Toda a parte elétrica foi resolvida.');
 
-        $this->workOrders->removeTechnician($this->attendant, $id, $support->id, 'Não foi mais necessário');
+        $outcome = $this->workOrders->removeTechnician($this->attendant, $id, $support->id, 'Não foi mais necessário');
 
+        // A parte de quem saiu pode não ter sido feita: a OS não se conclui sozinha.
+        self::assertSame(DepartureOutcome::AwaitingDecision, $outcome);
+        self::assertSame('in_progress', $this->workOrderStatus($id));
+        self::assertSame(1, $this->countRows('notifications', "user_id = ? AND type = 'work_order.awaiting_decision'", [$this->attendant->id]));
+
+        // O técnico não decide por ela; a equipe de atendimento conclui com justificativa.
+        try {
+            $this->workOrders->finishByStaff($primary, $id, 'O serviço do apoio não era necessário.');
+            self::fail('Técnico não pode concluir pela equipe');
+        } catch (AuthorizationException) {
+        }
+        $this->workOrders->finishByStaff($this->attendant, $id, 'O serviço do apoio não era necessário, tudo testado.');
         self::assertSame('completed', $this->workOrderStatus($id));
+        $ticketId = $this->db->fetchInt('SELECT ticket_id FROM work_orders WHERE id = ?', [$id]);
+        self::assertSame('resolved', $this->ticketStatus($ticketId));
+    }
+
+    public function testStaffCannotFinishWhileSomeoneIsStillWorking(): void
+    {
+        $id = $this->openWorkOrder();
+        $technician = $this->user(Role::Technician);
+        $this->workOrders->accept($technician, $id);
+
+        $this->expectException(BusinessRuleException::class);
+        $this->workOrders->finishByStaff($this->attendant, $id, 'Tentando concluir com técnico em campo.');
     }
 
     public function testOverdueCompletionRequiresJustification(): void
@@ -223,9 +236,10 @@ final class WorkOrderTeamTest extends IntegrationTestCase
         self::assertSame('Fui chamado para uma emergência', $row['leave_reason'] ?? null);
         self::assertNotNull($row['left_at'] ?? null);
 
-        // A mesma pessoa pode voltar e aceitar de novo: a linha é reaproveitada.
+        // A mesma pessoa pode voltar e aceitar de novo: nova linha, e a saída anterior continua no histórico.
         $this->workOrders->accept($technician, $id);
-        self::assertSame('working', $this->db->fetchValue('SELECT status FROM work_order_technicians WHERE work_order_id = ? AND technician_id = ?', [$id, $technician->id]));
+        $rows = $this->db->fetchAll('SELECT status FROM work_order_technicians WHERE work_order_id = ? AND technician_id = ? ORDER BY id', [$id, $technician->id]);
+        self::assertSame(['left', 'working'], array_column($rows, 'status'));
     }
 
     public function testRemovalReportsWhatHappenedToTheWorkOrder(): void

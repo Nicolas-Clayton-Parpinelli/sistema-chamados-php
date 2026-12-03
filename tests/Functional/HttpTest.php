@@ -249,4 +249,71 @@ final class HttpTest extends IntegrationTestCase
         self::assertSame(Limits::TEXT_MAX, mb_strlen((string) ($old['title'] ?? '')));
         self::assertArrayNotHasKey('_token', $old);
     }
+
+    public function testForbiddenActionIs403ButInvalidStateExplainsWhy(): void
+    {
+        $client = $this->user(Role::Client);
+        $ticketId = $this->service(\App\Service\TicketService::class)->open($client, $this->ticketInput());
+        $owner = $this->user(Role::Attendant, name: 'Marina Souza');
+        $this->service(\App\Service\TicketService::class)->assume($owner, $ticketId);
+
+        // Atendente: pode assumir chamados, mas este já tem dono → volta com o motivo (não é 403).
+        $this->loginAs(Role::Attendant);
+        $response = $this->post("/tickets/{$ticketId}/assume");
+        self::assertSame(303, $response->status);
+        self::assertSame('Este chamado já está com Marina Souza.', $this->service(Session::class)->getFlash('error'));
+        self::assertSame(0, $this->countRows('audit_logs', "action = 'access.denied'"));
+
+        // Cliente: assumir não é ação do perfil dele → 403 auditado.
+        $this->post('/logout');
+        $this->post('/login', ['email' => $client->email, 'password' => 'Senha123']);
+        self::assertSame(403, $this->post("/tickets/{$ticketId}/assume")->status);
+        self::assertSame(1, $this->countRows('audit_logs', "action = 'access.denied'"));
+    }
+
+    public function testBusinessRuleOnGetShowsAPageInsteadOfRedirectingToItself(): void
+    {
+        $client = $this->user(Role::Client);
+        $tickets = $this->service(\App\Service\TicketService::class);
+        $ticketId = $tickets->open($client, $this->ticketInput());
+        $tickets->cancel($client, $ticketId, 'Resolvemos por conta própria');
+        $this->loginAs(Role::Attendant);
+
+        $response = $this->request('GET', "/tickets/{$ticketId}/edit");
+
+        self::assertSame(422, $response->status);
+        self::assertNull($response->header('Location'));
+        self::assertStringContainsString('não pode', $response->body);
+    }
+
+    public function testRejectedActionFormKeepsTheTypedTextAndReopens(): void
+    {
+        $client = $this->user(Role::Client);
+        $attendant = $this->user(Role::Attendant);
+        $tickets = $this->service(\App\Service\TicketService::class);
+        $ticketId = $tickets->open($client, $this->ticketInput());
+        $tickets->assume($attendant, $ticketId);
+        $tickets->resolveRemotely($attendant, $ticketId, 'Senha redefinida por acesso remoto.');
+        $this->post('/login', ['email' => $client->email, 'password' => 'Senha123']);
+
+        // Só espaços passam no minlength do navegador, mas o servidor recusa.
+        $this->post("/tickets/{$ticketId}/reopen", ['_form' => 'reopen', 'reason' => str_repeat(' ', 30)]);
+        $page = $this->request('GET', "/tickets/{$ticketId}")->body;
+
+        self::assertMatchesRegularExpression('#<details class="action" open>\s*<summary>.{0,300}?Reabrir chamado#s', $page);
+        self::assertStringContainsString('id="reason-error"', $page);
+        self::assertStringContainsString('aria-describedby="reason-error"', $page);
+    }
+
+    public function testAnonymousNoiseIsAuditedOncePerWindow(): void
+    {
+        for ($i = 0; $i < 5; $i++) {
+            self::assertSame(419, $this->request('POST', '/login', ['email' => 'x@y.example', 'password' => 'z'])->status);
+        }
+
+        self::assertSame(1, $this->countRows('audit_logs', "action = 'csrf.failed'"));
+        $this->clock->travel('+11 minutes');
+        $this->request('POST', '/login', ['email' => 'x@y.example', 'password' => 'z']);
+        self::assertSame(2, $this->countRows('audit_logs', "action = 'csrf.failed'"));
+    }
 }

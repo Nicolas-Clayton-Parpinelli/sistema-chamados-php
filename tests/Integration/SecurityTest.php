@@ -96,7 +96,17 @@ final class SecurityTest extends IntegrationTestCase
         $client = $this->user(Role::Client);
         $repo = $this->service(\App\Repository\TicketRepository::class);
 
-        $results = $repo->list($client, ['search' => "' OR 1=1; DROP TABLE tickets; --", 'status' => "x' OR '1'='1"], 10, 0);
+        $filters = \App\Domain\TicketFilters::fromQuery(
+            ['q' => "' OR 1=1; DROP TABLE tickets; --", 'status' => "x' OR '1'='1", 'priority' => "high' --", 'company' => '1 OR 1=1'],
+            \App\Domain\TicketListView::All,
+            allowCompany: false,
+        );
+        // Valores desconhecidos viram "sem filtro" no próprio objeto: nada de texto solto chega ao SQL.
+        self::assertSame(\App\Domain\TicketListView::All, $filters->status);
+        self::assertNull($filters->priority);
+        self::assertNull($filters->companyId);
+
+        $results = $repo->list($client, $filters, 10, 0);
 
         self::assertSame([], $results);
         self::assertSame(0, $this->countRows('tickets'));
@@ -205,6 +215,34 @@ final class SecurityTest extends IntegrationTestCase
 
         self::assertSame(0, $this->countRows('sessions', 'user_id = ?', [$user->id]));
         self::assertTrue($this->service(Auth::class)->attempt($user->email, 'OutraSenha456', '10.0.0.6')->success);
+    }
+
+    public function testGuessingTheCurrentPasswordIsThrottled(): void
+    {
+        $user = $this->user(Role::Attendant);
+        $users = $this->service(UserService::class);
+        $wrong = ['current_password' => 'chute-errado', 'password' => 'NovaSenha789', 'password_confirmation' => 'NovaSenha789'];
+
+        for ($i = 0; $i < LoginThrottle::MAX_PER_PAIR; $i++) {
+            try {
+                $users->changePassword($user, $wrong);
+                self::fail('Senha atual errada deveria falhar');
+            } catch (\App\Exception\ValidationException $e) {
+                self::assertArrayHasKey('current_password', $e->errors);
+            }
+        }
+
+        // Quem pegou uma sessão aberta não testa senhas à vontade: nem a senha certa passa durante o bloqueio.
+        try {
+            $users->changePassword($user, ['current_password' => 'Senha123'] + $wrong);
+            self::fail('Conta deveria estar bloqueada para troca de senha');
+        } catch (BusinessRuleException $e) {
+            self::assertStringContainsString('Muitas tentativas', $e->getMessage());
+        }
+
+        $this->clock->travel('+' . (LoginThrottle::LOCK_SECONDS + 1) . ' seconds');
+        $users->changePassword($user, ['current_password' => 'Senha123'] + $wrong);
+        self::assertTrue($this->service(Auth::class)->attempt($user->email, 'NovaSenha789', '10.0.0.7')->success);
     }
 
     public function testSessionsExpireByIdleAndAbsoluteTime(): void
