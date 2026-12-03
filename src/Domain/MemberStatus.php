@@ -17,7 +17,7 @@ enum MemberStatus: string
     public function label(): string
     {
         return match ($this) {
-            self::Working => 'Em atendimento',
+            self::Working => 'Trabalhando',
             self::Completed => 'Concluiu',
             self::Left => 'Saiu',
         };

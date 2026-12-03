@@ -20,7 +20,7 @@ $past = array_values(array_filter($details->workOrders, static fn (App\Domain\Wo
 <?php endif; ?>
 
 <?php $actions = $view->partial('ticket/actions', ['ticket' => $ticket, 'workOrder' => $details->activeWorkOrder, 'staff' => $details->staff]); ?>
-<div class="grid grid--sidebar ticket-layout">
+<div class="grid grid--sidebar ticket-layout<?= trim($actions) === '' ? ' ticket-layout--no-actions' : '' ?>">
     <?php if (trim($actions) !== ''): ?>
         <?php /* Primeiro no HTML: no celular e no leitor de tela, a próxima ação vem logo depois do título. */ ?>
         <div class="ticket-layout__actions"><?= $actions ?></div>
