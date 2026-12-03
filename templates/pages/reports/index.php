@@ -10,6 +10,7 @@
 /** @var list<array{id: int, name: string, assignments: int, completed: int, active: int, left: int, avg_hours: ?float, on_time_rate: ?float}> $technicians */
 /** @var list<array{id: int, name: string, assumed: int, avg_response_minutes: ?float}> $attendants */
 /** @var list<array{id: int, name: string, total: int, active: int}> $companies */
+/** @var list<array{work_order_id: int, ticket_id: int, technician: string, reason: string, completed_at: string}> $delays */
 use App\Domain\Category;
 use App\Domain\Priority;
 use App\Domain\TicketStatus;
@@ -136,3 +137,26 @@ $toItems = static function (array $counts, callable $label, callable $tone): arr
         </div>
     </section>
 </div>
+
+<section class="card mt-2">
+    <header class="card__header"><h2><?= icon('clock') ?> Por que as OS atrasaram</h2></header>
+    <?php if ($delays === []): ?>
+        <?= $view->partial('empty', ['iconName' => 'check-circle', 'title' => 'Nenhuma parte concluída fora do prazo', 'text' => 'No período escolhido, toda a equipe concluiu dentro do prazo.']) ?>
+    <?php else: ?>
+        <div class="table-wrap" tabindex="0" role="region" aria-label="Tabela de motivos de atraso">
+            <table class="table">
+                <thead><tr><th scope="col">OS</th><th scope="col">Técnico</th><th scope="col">Motivo informado</th><th scope="col" class="hide-sm">Concluída</th></tr></thead>
+                <tbody>
+                    <?php foreach ($delays as $row): ?>
+                        <tr>
+                            <td class="nowrap"><a href="/tickets/<?= e($row['ticket_id']) ?>#os"><?= e(App\Domain\WorkOrder::formatCode($row['work_order_id'])) ?></a></td>
+                            <td class="nowrap"><?= e($row['technician']) ?></td>
+                            <td><?= e($row['reason']) ?></td>
+                            <td class="hide-sm nowrap"><?= e(format_datetime(new DateTimeImmutable($row['completed_at']))) ?></td>
+                        </tr>
+                    <?php endforeach; ?>
+                </tbody>
+            </table>
+        </div>
+    <?php endif; ?>
+</section>

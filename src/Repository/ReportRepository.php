@@ -228,6 +228,32 @@ final class ReportRepository
         ], $rows);
     }
 
+    /**
+     * Partes concluídas fora do prazo no período, com o motivo informado pelo técnico (as mais recentes).
+     *
+     * @return list<array{work_order_id: int, ticket_id: int, technician: string, reason: string, completed_at: string}>
+     */
+    public function delayReasons(string $since, int $limit = 10): array
+    {
+        $rows = $this->db->fetchAll(
+            'SELECT w.id AS work_order_id, w.ticket_id, u.name AS technician, m.delay_reason, m.completed_at
+             FROM work_order_technicians m
+             JOIN work_orders w ON w.id = m.work_order_id
+             JOIN users u ON u.id = m.technician_id
+             WHERE m.delay_reason IS NOT NULL AND m.completed_at >= ?
+             ORDER BY m.completed_at DESC LIMIT ?',
+            [$since, $limit],
+        );
+
+        return array_map(static fn (array $r): array => [
+            'work_order_id' => (int) $r['work_order_id'],
+            'ticket_id' => (int) $r['ticket_id'],
+            'technician' => (string) $r['technician'],
+            'reason' => (string) $r['delay_reason'],
+            'completed_at' => (string) $r['completed_at'],
+        ], $rows);
+    }
+
     /** Início do dia local de N dias atrás, em UTC (para filtros de período). */
     public function periodStart(int $days, string $timezone): string
     {

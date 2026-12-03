@@ -51,6 +51,7 @@ final class ReportController extends Controller
             'technicians' => $this->reports->technicianPerformance($since),
             'attendants' => $this->reports->attendantPerformance($since),
             'companies' => $this->reports->topCompanies($since),
+            'delays' => $this->reports->delayReasons($since),
         ]);
     }
 }
