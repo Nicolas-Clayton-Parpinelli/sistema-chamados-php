@@ -18,7 +18,7 @@ final class ConsoleTest extends TestCase
      */
     private function console(array $env, string ...$args): array
     {
-        $command = array_merge([PHP_BINARY, __DIR__ . '/../../bin/console'], $args);
+        $command = array_merge([PHP_BINARY, __DIR__ . '/../../bin/console'], array_values($args));
         $base = ['PATH' => (string) getenv('PATH'), 'APP_ENV' => 'production', 'DEMO_MODE' => 'false'];
         $process = proc_open($command, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, $env + $base);
         self::assertNotFalse($process);
