@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Database;
 
 use App\Domain\NotificationType;
+use App\Domain\Priority;
 use App\Domain\TicketEventType;
 use App\Domain\TicketStatus;
 use App\Support\Clock;
@@ -135,7 +136,6 @@ final class DemoSeeder
         $this->support($wo, $t, 'ana', 'carlos', '120 minutes');
         $this->comment($t, 'carlos', 'Disco do servidor com 98% de uso. Liberando espaço e verificando os logs do banco.', false, '100 minutes');
         $this->comment($t, 'ana', 'Encontrei backups antigos ocupando 300 GB no volume de dados. Aguardando autorização para mover para o NAS.', true, '60 minutes');
-        $this->db->execute('UPDATE work_orders SET deadline_at = ? WHERE id = ?', [$this->future('70 minutes'), $wo]);
 
         // 6) OS atrasada (prazo estourado) com o técnico de demonstração.
         $t = $this->ticket('contabil', 'luciana', 'Monitor do sócio piscando', 'O monitor da sala do sócio fica piscando e às vezes apaga por alguns segundos. Já trocamos o cabo HDMI.', 'tv', 'low', '4 days');
@@ -157,7 +157,7 @@ final class DemoSeeder
         $this->completeWorkOrder($wo, $t, ['bruno' => 'Fonte queimada substituída por uma nova de 500 W. Computador ligando e testado.'], '2 days', onTime: true);
         $this->event($t, 'paulo', TicketEventType::Reopened, 'Chamado reaberto pelo cliente: o computador voltou a desligar sozinho hoje de manhã.', TicketStatus::Resolved, TicketStatus::Reopened, null, '3 hours');
         $this->comment($t, 'paulo', 'Chamado reaberto: o computador voltou a desligar sozinho hoje de manhã, depois de uns 10 minutos ligado.', false, '3 hours');
-        $this->db->execute("UPDATE tickets SET status = 'reopened', resolved_at = NULL, reopen_count = 1, updated_at = ? WHERE id = ?", [$this->ago('3 hours'), $t]);
+        $this->db->execute("UPDATE tickets SET status = 'reopened', resolution = NULL, resolved_at = NULL, reopen_count = 1, updated_at = ? WHERE id = ?", [$this->ago('3 hours'), $t]);
         $this->notify(['rafael'], $t, NotificationType::TicketReopened, 'O chamado CH-%05d foi reaberto pelo cliente.', '3 hours');
 
         // 9) Cancelado pelo cliente.
@@ -295,10 +295,10 @@ final class DemoSeeder
     private function workOrder(int $ticketId, string $user, string $priority, string $ago, ?string $notes = null): int
     {
         $created = $this->at($ago);
-        $hours = ['high' => 4, 'medium' => 24, 'low' => 72][$priority];
+        $hours = Priority::from($priority)->slaHours();
         $id = $this->db->insert(
-            'INSERT INTO work_orders (ticket_id, created_by, priority, deadline_at, notes, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-            [$ticketId, $this->users[$user], $priority, $this->clock->sql($created->modify("+{$hours} hours")), $notes, $this->clock->sql($created), $this->clock->sql($created)],
+            'INSERT INTO work_orders (ticket_id, created_by, priority, deadline_at, notes, created_at, updated_at, available_since) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+            [$ticketId, $this->users[$user], $priority, $this->clock->sql($created->modify("+{$hours} hours")), $notes, $this->clock->sql($created), $this->clock->sql($created), $this->clock->sql($created)],
         );
         $this->db->execute("UPDATE tickets SET status = 'awaiting_technician' WHERE id = ?", [$ticketId]);
         $this->event($ticketId, $user, TicketEventType::WorkOrderCreated, sprintf('OS-%05d criada (prazo de %dh)', $id, $hours), TicketStatus::Assumed, TicketStatus::AwaitingTechnician, $id, $ago);
@@ -431,11 +431,6 @@ final class DemoSeeder
     private function ago(string $ago): string
     {
         return $this->clock->sql($this->at($ago));
-    }
-
-    private function future(string $interval): string
-    {
-        return $this->clock->sql($this->now->modify('+' . $interval));
     }
 
     /** "X days -Y hours" deslocado N minutos para frente (mais perto de agora). */

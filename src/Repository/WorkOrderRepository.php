@@ -9,15 +9,18 @@ use App\Domain\MemberStatus;
 use App\Domain\Priority;
 use App\Domain\TechnicianRole;
 use App\Domain\WorkOrder;
+use App\Domain\WorkOrderFilters;
+use App\Domain\WorkOrderListView;
 use App\Domain\WorkOrderMember;
 use App\Domain\WorkOrderStatus;
 use App\Exception\BusinessRuleException;
 use App\Support\Clock;
 use App\Support\Sql;
-use InvalidArgumentException;
 
 final class WorkOrderRepository
 {
+    use ConditionalStatusUpdate;
+
     private const SELECT = 'SELECT w.*, t.title AS ticket_title, t.category, t.address, c.name AS company_name,
                                    u.name AS created_by_name
                             FROM work_orders w
@@ -25,7 +28,7 @@ final class WorkOrderRepository
                             JOIN companies c ON c.id = t.company_id
                             JOIN users u ON u.id = w.created_by';
 
-    private const TRANSITION_COLUMNS = ['accepted_at', 'completed_at', 'cancelled_at', 'cancel_reason', 'escalated_at'];
+    private const TRANSITION_COLUMNS = ['accepted_at', 'completed_at', 'cancelled_at', 'cancel_reason', 'escalated_at', 'available_since'];
 
     public function __construct(
         private readonly Database $db,
@@ -72,20 +75,11 @@ final class WorkOrderRepository
         if (!$from->canTransitionTo($to)) {
             throw new BusinessRuleException("Uma OS \"{$from->label()}\" não pode passar para \"{$to->label()}\".");
         }
-        $sets = ['status = ?', 'updated_at = ?'];
-        $params = [$to->value, $this->clock->sql()];
-        foreach ($extra as $column => $value) {
-            if (!in_array($column, self::TRANSITION_COLUMNS, true)) {
-                throw new InvalidArgumentException("Coluna não permitida: {$column}");
-            }
-            $sets[] = "{$column} = ?";
-            $params[] = $value;
+        if ($to === WorkOrderStatus::Available) {
+            // Voltou para a fila: o tempo sem técnico (escalonamento) conta a partir de agora.
+            $extra += ['available_since' => $this->clock->sql(), 'escalated_at' => null];
         }
-        array_push($params, $id, $from->value);
-
-        if ($this->db->execute('UPDATE work_orders SET ' . implode(', ', $sets) . ' WHERE id = ? AND status = ?', $params) === 0) {
-            throw new BusinessRuleException('A OS mudou de situação enquanto você agia. Atualize a página e confira.');
-        }
+        $this->updateStatus('work_orders', $id, $from, $to, $extra, self::TRANSITION_COLUMNS, 'A OS mudou de situação enquanto você agia. Atualize a página e confira.');
     }
 
     /**
@@ -95,7 +89,6 @@ final class WorkOrderRepository
     {
         return $this->hydrate($this->db->fetchAll(self::SELECT . ' WHERE w.ticket_id = ? ORDER BY w.created_at DESC', [$ticketId]));
     }
-
 
     /**
      * @return list<WorkOrder>
@@ -134,34 +127,27 @@ final class WorkOrderRepository
     }
 
     /**
-     * @param array{status?: string, search?: string} $filters
      * @return list<WorkOrder>
      */
-    public function list(array $filters, int $limit, int $offset): array
+    public function list(WorkOrderFilters $filters, int $limit, int $offset): array
     {
         [$where, $params] = $this->filters($filters);
         array_push($params, $limit, $offset);
 
+        // Ordem coberta pelo índice work_orders_listing_idx (ativas primeiro, depois por prazo).
         return $this->hydrate($this->db->fetchAll(
-            self::SELECT . " WHERE {$where}
-             ORDER BY w.status IN (" . Sql::in(WorkOrderStatus::activeCases()) . ') DESC, w.deadline_at
-             LIMIT ? OFFSET ?',
+            self::SELECT . " WHERE {$where} ORDER BY w.is_active DESC, w.deadline_at, w.id LIMIT ? OFFSET ?",
             $params,
         ));
     }
 
-    /**
-     * @param array{status?: string, search?: string} $filters
-     */
-    public function count(array $filters): int
+    public function count(WorkOrderFilters $filters): int
     {
         [$where, $params] = $this->filters($filters);
+        // As junções só são necessárias quando a busca olha o título do chamado ou a empresa.
+        $joins = $filters->search !== '' ? 'JOIN tickets t ON t.id = w.ticket_id JOIN companies c ON c.id = t.company_id' : '';
 
-        return $this->db->fetchInt(
-            "SELECT COUNT(*) FROM work_orders w JOIN tickets t ON t.id = w.ticket_id JOIN companies c ON c.id = t.company_id
-             WHERE {$where}",
-            $params,
-        );
+        return $this->db->fetchInt("SELECT COUNT(*) FROM work_orders w {$joins} WHERE {$where}", $params);
     }
 
     public function create(int $ticketId, int $createdBy, Priority $priority, string $deadlineAt, ?string $notes): int
@@ -169,9 +155,9 @@ final class WorkOrderRepository
         $now = $this->clock->sql();
 
         return $this->db->insert(
-            'INSERT INTO work_orders (ticket_id, created_by, priority, deadline_at, notes, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?)',
-            [$ticketId, $createdBy, $priority->value, $deadlineAt, $notes, $now, $now],
+            'INSERT INTO work_orders (ticket_id, created_by, priority, deadline_at, notes, created_at, updated_at, available_since)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+            [$ticketId, $createdBy, $priority->value, $deadlineAt, $notes, $now, $now, $now],
         );
     }
 
@@ -195,13 +181,9 @@ final class WorkOrderRepository
 
     public function addMember(int $workOrderId, int $technicianId, TechnicianRole $role): void
     {
-        // Quem saiu e volta reaproveita a mesma linha (a chave é OS + técnico).
+        // Cada passagem é uma linha nova: quem saiu e volta mantém a passagem anterior no histórico.
         $this->db->execute(
-            'INSERT INTO work_order_technicians (work_order_id, technician_id, role, status, joined_at)
-             VALUES (?, ?, ?, ?, ?)
-             ON CONFLICT (work_order_id, technician_id) DO UPDATE
-                SET role = EXCLUDED.role, status = EXCLUDED.status, joined_at = EXCLUDED.joined_at,
-                    left_at = NULL, leave_reason = NULL, notes = NULL, completed_at = NULL',
+            'INSERT INTO work_order_technicians (work_order_id, technician_id, role, status, joined_at) VALUES (?, ?, ?, ?, ?)',
             [$workOrderId, $technicianId, $role->value, MemberStatus::Working->value, $this->clock->sql()],
         );
     }
@@ -212,9 +194,9 @@ final class WorkOrderRepository
     public function markLeft(int $workOrderId, int $technicianId, string $reason): void
     {
         $this->db->execute(
-            "UPDATE work_order_technicians SET status = ?, role = 'support', left_at = ?, leave_reason = ?
-             WHERE work_order_id = ? AND technician_id = ? AND status = ?",
-            [MemberStatus::Left->value, $this->clock->sql(), $reason, $workOrderId, $technicianId, MemberStatus::Working->value],
+            'UPDATE work_order_technicians SET status = ?, role = ?, left_at = ?, leave_reason = ?
+             WHERE work_order_id = ? AND technician_id = ? AND status = ?',
+            [MemberStatus::Left->value, TechnicianRole::Support->value, $this->clock->sql(), $reason, $workOrderId, $technicianId, MemberStatus::Working->value],
         );
     }
 
@@ -234,13 +216,13 @@ final class WorkOrderRepository
     {
         $id = $this->db->fetchValue(
             'UPDATE work_order_technicians SET role = ?
-             WHERE work_order_id = ? AND technician_id = (
-                 SELECT technician_id FROM work_order_technicians
+             WHERE id = (
+                 SELECT id FROM work_order_technicians
                  WHERE work_order_id = ? AND role = ? AND status <> ?
-                 ORDER BY joined_at, technician_id LIMIT 1
+                 ORDER BY joined_at, id LIMIT 1
              )
              RETURNING technician_id',
-            [TechnicianRole::Primary->value, $workOrderId, $workOrderId, TechnicianRole::Support->value, MemberStatus::Left->value],
+            [TechnicianRole::Primary->value, $workOrderId, TechnicianRole::Support->value, MemberStatus::Left->value],
         );
 
         return $id === null ? null : (int) $id;
@@ -275,6 +257,22 @@ final class WorkOrderRepository
         );
 
         return array_map(static fn (array $r): int => (int) $r['technician_id'], $rows);
+    }
+
+    /**
+     * OS em andamento em que o técnico ainda tem parte pendente.
+     *
+     * @return list<int>
+     */
+    public function activeAssignmentsOf(int $technicianId): array
+    {
+        $rows = $this->db->fetchAll(
+            'SELECT w.id FROM work_order_technicians m JOIN work_orders w ON w.id = m.work_order_id
+             WHERE m.technician_id = ? AND m.status = ? AND w.status = ? ORDER BY w.id',
+            [$technicianId, MemberStatus::Working->value, WorkOrderStatus::InProgress->value],
+        );
+
+        return array_map(static fn (array $r): int => (int) $r['id'], $rows);
     }
 
     /**
@@ -313,11 +311,6 @@ final class WorkOrderRepository
         ) !== null;
     }
 
-    public function resetEscalation(int $id): void
-    {
-        $this->db->execute('UPDATE work_orders SET escalated_at = NULL WHERE id = ?', [$id]);
-    }
-
     /**
      * OS disponíveis desde antes de $threshold que ainda não foram escalonadas.
      *
@@ -326,7 +319,7 @@ final class WorkOrderRepository
     public function unclaimedSince(string $threshold): array
     {
         $rows = $this->db->fetchAll(
-            'SELECT id, ticket_id FROM work_orders WHERE status = ? AND escalated_at IS NULL AND created_at < ?',
+            'SELECT id, ticket_id FROM work_orders WHERE status = ? AND escalated_at IS NULL AND available_since < ?',
             [WorkOrderStatus::Available->value, $threshold],
         );
 
@@ -376,8 +369,8 @@ final class WorkOrderRepository
         $rows = $this->db->fetchAll(
             "SELECT m.*, u.name, u.phone FROM work_order_technicians m JOIN users u ON u.id = m.technician_id
              WHERE m.work_order_id = ANY (?::bigint[])
-             ORDER BY m.status = 'left', m.role = 'support', m.joined_at",
-            [Database::intArray($ids)],
+             ORDER BY m.status = ?, m.role = ?, m.joined_at, m.id",
+            [Database::intArray($ids), MemberStatus::Left->value, TechnicianRole::Support->value],
         );
         $teams = [];
         foreach ($rows as $row) {
@@ -399,28 +392,34 @@ final class WorkOrderRepository
     }
 
     /**
-     * @param array{status?: string, search?: string} $filters
      * @return array{0: string, 1: list<mixed>}
      */
-    private function filters(array $filters): array
+    private function filters(WorkOrderFilters $filters): array
     {
         $where = ['TRUE'];
         $params = [];
-        $status = $filters['status'] ?? '';
-        if ($status === 'active') {
-            $where[] = 'w.status IN (' . Sql::in(WorkOrderStatus::activeCases()) . ')';
-        } elseif ($status === 'overdue') {
-            $where[] = 'w.status IN (' . Sql::in(WorkOrderStatus::activeCases()) . ') AND w.deadline_at < ?';
-            $params[] = $this->clock->sql();
-        } elseif (WorkOrderStatus::tryFrom($status) !== null) {
+        $status = $filters->status;
+        if ($status instanceof WorkOrderStatus) {
             $where[] = 'w.status = ?';
-            $params[] = $status;
+            $params[] = $status->value;
+        } elseif ($status !== WorkOrderListView::All) {
+            $where[] = 'w.is_active';
+            if ($status === WorkOrderListView::Overdue) {
+                $where[] = 'w.deadline_at < ?';
+                $params[] = $this->clock->sql();
+            }
         }
-        $search = trim($filters['search'] ?? '');
-        if ($search !== '') {
-            $where[] = '(t.title ILIKE ? OR c.name ILIKE ?)';
-            $term = '%' . like_escape($search) . '%';
-            array_push($params, $term, $term);
+        if ($filters->search !== '') {
+            $term = '%' . like_escape($filters->search) . '%';
+            $number = ltrim((string) preg_replace('/\D/', '', $filters->search), '0');
+            // "OS-00012", "os12" ou "12" também acham pelo número da OS.
+            if (preg_match('/^(os-?)?\d+$/i', $filters->search) === 1 && $number !== '' && strlen($number) <= 18) {
+                $where[] = '(w.id = ? OR t.title ILIKE ? OR c.name ILIKE ?)';
+                array_push($params, (int) $number, $term, $term);
+            } else {
+                $where[] = '(t.title ILIKE ? OR c.name ILIKE ?)';
+                array_push($params, $term, $term);
+            }
         }
 
         return [implode(' AND ', $where), $params];

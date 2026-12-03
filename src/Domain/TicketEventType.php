@@ -18,6 +18,8 @@ enum TicketEventType: string
     case Cancelled = 'ticket.cancelled';
     case Reopened = 'ticket.reopened';
     case AttachmentAdded = 'ticket.attachment_added';
+    case Transferred = 'ticket.transferred';
+    case AutoClosed = 'ticket.auto_closed';
     case WorkOrderCreated = 'work_order.created';
     case WorkOrderAccepted = 'work_order.accepted';
     case WorkOrderCancelled = 'work_order.cancelled';
@@ -25,6 +27,7 @@ enum TicketEventType: string
     case WorkOrderReleased = 'work_order.released';
     case WorkOrderEscalated = 'work_order.escalated';
     case WorkOrderOverdue = 'work_order.overdue';
+    case WorkOrderAwaitingDecision = 'work_order.awaiting_decision';
     case TechnicianAdded = 'technician.added';
     case TechnicianLeft = 'technician.left';
     case TechnicianRemoved = 'technician.removed';
@@ -35,14 +38,14 @@ enum TicketEventType: string
     {
         return match ($this) {
             self::Cancelled, self::WorkOrderCancelled => 'x-circle',
-            self::Resolved, self::Closed, self::WorkOrderCompleted, self::TechnicianCompleted => 'check-circle',
-            self::WorkOrderEscalated, self::WorkOrderOverdue => 'alert',
+            self::Resolved, self::Closed, self::AutoClosed, self::WorkOrderCompleted, self::TechnicianCompleted => 'check-circle',
+            self::WorkOrderEscalated, self::WorkOrderOverdue, self::WorkOrderAwaitingDecision => 'alert',
             self::WorkOrderAccepted, self::TechnicianAdded, self::TechnicianLeft, self::TechnicianRemoved, self::TechnicianPromoted => 'users',
             self::WorkOrderCreated, self::WorkOrderReleased => 'clipboard',
             self::Reopened => 'rotate',
             self::AttachmentAdded => 'paperclip',
             self::Edited, self::PriorityChanged => 'edit',
-            self::Created, self::Assumed => 'dot',
+            self::Created, self::Assumed, self::Transferred => 'dot',
         };
     }
 
@@ -52,7 +55,7 @@ enum TicketEventType: string
     public function isInternal(): bool
     {
         return in_array($this, [
-            self::WorkOrderReleased, self::WorkOrderEscalated, self::WorkOrderOverdue,
+            self::WorkOrderReleased, self::WorkOrderEscalated, self::WorkOrderOverdue, self::WorkOrderAwaitingDecision,
             self::TechnicianLeft, self::TechnicianRemoved, self::TechnicianPromoted,
         ], true);
     }

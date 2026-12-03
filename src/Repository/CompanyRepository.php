@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Repository;
 
 use App\Database\Database;
+use App\Domain\ActivityFilter;
 use App\Domain\Company;
 use App\Domain\Role;
 use App\Domain\TicketStatus;
@@ -27,7 +28,7 @@ final class CompanyRepository
     }
 
     /**
-     * @param array{search?: string, status?: string} $filters
+     * @param array{search?: string, status?: ?ActivityFilter} $filters
      * @return list<Company>
      */
     public function list(array $filters, int $limit, int $offset): array
@@ -63,7 +64,7 @@ final class CompanyRepository
     }
 
     /**
-     * @param array{search?: string, status?: string} $filters
+     * @param array{search?: string, status?: ?ActivityFilter} $filters
      */
     public function count(array $filters): int
     {
@@ -117,7 +118,7 @@ final class CompanyRepository
     }
 
     /**
-     * @param array{search?: string, status?: string} $filters
+     * @param array{search?: string, status?: ?ActivityFilter} $filters
      * @return array{0: string, 1: list<mixed>}
      */
     private function filters(array $filters): array
@@ -136,10 +137,9 @@ final class CompanyRepository
                 array_push($params, $term, $term);
             }
         }
-        if (($filters['status'] ?? '') === 'active') {
-            $where[] = 'c.is_active';
-        } elseif (($filters['status'] ?? '') === 'inactive') {
-            $where[] = 'NOT c.is_active';
+        $status = $filters['status'] ?? null;
+        if ($status !== null) {
+            $where[] = $status->isActive() ? 'c.is_active' : 'NOT c.is_active';
         }
 
         return [implode(' AND ', $where), $params];

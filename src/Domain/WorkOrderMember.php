@@ -56,4 +56,14 @@ final class WorkOrderMember
     {
         return $this->role === TechnicianRole::Primary && $this->isCurrent();
     }
+
+    public function initials(): string
+    {
+        return mb_strtoupper(mb_substr($this->name, 0, 1));
+    }
+
+    public function withoutContact(): self
+    {
+        return new self($this->technicianId, $this->name, null, $this->role, $this->status, $this->notes, $this->joinedAt, $this->completedAt);
+    }
 }

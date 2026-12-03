@@ -134,6 +134,15 @@ final class Database
     }
 
     /**
+     * Trava nomeada até o fim da transação atual (ex.: limite de chamados por hora de um usuário).
+     * Serializa só quem disputa a mesma chave; não trava nenhuma linha.
+     */
+    public function lockKey(string $namespace, int $id): void
+    {
+        $this->fetchValue('SELECT pg_advisory_xact_lock(hashtext(?), ?)', [$namespace, $id]);
+    }
+
+    /**
      * Executa o callback dentro de uma transação. Transações aninhadas reaproveitam a externa.
      * Em caso de deadlock ou falha de serialização, a transação é repetida (até 3 tentativas):
      * o callback só mexe no banco, então repetir é seguro.

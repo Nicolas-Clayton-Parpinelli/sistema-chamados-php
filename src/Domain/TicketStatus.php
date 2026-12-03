@@ -37,7 +37,8 @@ enum TicketStatus: string
     public function tone(): string
     {
         return match ($this) {
-            self::Open, self::Reopened => 'info',
+            self::Open => 'info',
+            self::Reopened => 'rose',
             self::Assumed => 'violet',
             self::AwaitingTechnician => 'warning',
             self::InProgress => 'primary',
@@ -88,7 +89,6 @@ enum TicketStatus: string
         return array_values(array_filter(self::cases(), static fn (self $s): bool => $s->isActive()));
     }
 
-
     /**
      * Aguardando triagem (aberto ou reaberto).
      *
@@ -97,5 +97,15 @@ enum TicketStatus: string
     public static function queueCases(): array
     {
         return [self::Open, self::Reopened];
+    }
+
+    /**
+     * Situações em que o chamado tem um responsável da equipe de atendimento.
+     *
+     * @return list<self>
+     */
+    public static function inServiceCases(): array
+    {
+        return [self::Assumed, self::AwaitingTechnician, self::InProgress];
     }
 }

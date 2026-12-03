@@ -104,4 +104,55 @@ final class WorkOrder
     {
         return array_values(array_filter($this->team, static fn (WorkOrderMember $m): bool => $m->isCurrent()));
     }
+
+    /** O técnico participa ou já participou desta OS (mesmo que tenha saído). */
+    public function hadMember(int $technicianId): bool
+    {
+        foreach ($this->team as $member) {
+            if ($member->technicianId === $technicianId) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Ninguém está trabalhando, mas a OS segue em andamento: alguém saiu sem concluir e os que
+     * ficaram já tinham terminado. Cabe à equipe de atendimento chamar substituto ou concluir.
+     */
+    public function awaitingDecision(): bool
+    {
+        $current = $this->currentTeam();
+
+        return $this->status === WorkOrderStatus::InProgress
+            && $current !== []
+            && array_filter($current, static fn (WorkOrderMember $m): bool => !$m->isCompleted()) === [];
+    }
+
+    /**
+     * Versão para o cliente: sem as orientações internas, sem quem saiu e sem o telefone dos técnicos.
+     */
+    public function forClient(): self
+    {
+        return new self(
+            id: $this->id,
+            ticketId: $this->ticketId,
+            ticketTitle: $this->ticketTitle,
+            companyName: $this->companyName,
+            category: $this->category,
+            address: $this->address,
+            createdBy: $this->createdBy,
+            createdByName: $this->createdByName,
+            status: $this->status,
+            priority: $this->priority,
+            deadlineAt: $this->deadlineAt,
+            notes: null,
+            cancelReason: $this->cancelReason,
+            createdAt: $this->createdAt,
+            acceptedAt: $this->acceptedAt,
+            completedAt: $this->completedAt,
+            team: array_map(static fn (WorkOrderMember $m): WorkOrderMember => $m->withoutContact(), $this->currentTeam()),
+        );
+    }
 }

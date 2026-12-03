@@ -13,6 +13,9 @@ enum DepartureOutcome
     case Continues;
     /** Ninguém ficou: a OS volta a ficar disponível para todos os técnicos. */
     case ReturnedToQueue;
-    /** Todos os que ficaram já tinham concluído: a OS foi finalizada. */
-    case Finished;
+    /**
+     * Todos os que ficaram já tinham concluído a parte deles. A OS não é finalizada sozinha:
+     * o atendente decide se chama um substituto ou conclui a OS com uma justificativa.
+     */
+    case AwaitingDecision;
 }

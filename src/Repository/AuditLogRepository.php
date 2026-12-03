@@ -32,6 +32,17 @@ final class AuditLogRepository
     }
 
     /**
+     * Já existe registro desta ação vindo deste IP desde $since? (evita que um robô encha a auditoria)
+     */
+    public function recentFromIp(AuditAction $action, string $ip, string $since): bool
+    {
+        return $this->db->fetchValue(
+            'SELECT 1 FROM audit_logs WHERE action = ? AND ip_address = ?::inet AND created_at >= ? LIMIT 1',
+            [$action->value, $ip, $since],
+        ) !== null;
+    }
+
+    /**
      * @return list<array{id: int, action: AuditAction, details: ?string, ip: ?string, user_name: ?string, created_at: string}>
      */
     public function latest(int $limit, int $offset, ?AuditAction $action = null): array

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Repository;
 
 use App\Database\Database;
+use App\Domain\ActivityFilter;
 use App\Domain\Role;
 use App\Domain\User;
 use App\Support\Clock;
@@ -53,7 +54,7 @@ final class UserRepository
     }
 
     /**
-     * @param array{search?: string, role?: string, status?: string} $filters
+     * @param array{search?: string, role?: ?Role, status?: ?ActivityFilter} $filters
      * @return list<User>
      */
     public function list(array $filters, int $limit, int $offset): array
@@ -68,7 +69,7 @@ final class UserRepository
     }
 
     /**
-     * @param array{search?: string, role?: string, status?: string} $filters
+     * @param array{search?: string, role?: ?Role, status?: ?ActivityFilter} $filters
      */
     public function count(array $filters): int
     {
@@ -166,7 +167,7 @@ final class UserRepository
     }
 
     /**
-     * @param array{search?: string, role?: string, status?: string} $filters
+     * @param array{search?: string, role?: ?Role, status?: ?ActivityFilter} $filters
      * @return array{0: string, 1: list<mixed>}
      */
     private function filters(array $filters): array
@@ -179,15 +180,14 @@ final class UserRepository
             $term = '%' . like_escape($search) . '%';
             array_push($params, $term, $term);
         }
-        $role = Role::tryFrom($filters['role'] ?? '');
+        $role = $filters['role'] ?? null;
         if ($role !== null) {
             $where[] = 'u.role = ?';
             $params[] = $role->value;
         }
-        if (($filters['status'] ?? '') === 'active') {
-            $where[] = 'u.is_active';
-        } elseif (($filters['status'] ?? '') === 'inactive') {
-            $where[] = 'NOT u.is_active';
+        $status = $filters['status'] ?? null;
+        if ($status !== null) {
+            $where[] = $status->isActive() ? 'u.is_active' : 'NOT u.is_active';
         }
 
         return [implode(' AND ', $where), $params];

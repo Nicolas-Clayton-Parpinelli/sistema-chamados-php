@@ -45,5 +45,4 @@ enum Priority: string
     {
         return $start->add(new DateInterval('PT' . $this->slaHours() . 'H'));
     }
-
 }

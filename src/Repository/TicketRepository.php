@@ -9,13 +9,14 @@ use App\Domain\Category;
 use App\Domain\Priority;
 use App\Domain\Role;
 use App\Domain\Ticket;
+use App\Domain\TicketFilters;
+use App\Domain\TicketListView;
 use App\Domain\TicketStatus;
 use App\Domain\User;
 use App\Domain\WorkOrderStatus;
 use App\Exception\BusinessRuleException;
 use App\Support\Clock;
 use App\Support\Sql;
-use InvalidArgumentException;
 
 /**
  * Consultas e gravações de chamados.
@@ -24,6 +25,8 @@ use InvalidArgumentException;
  */
 final class TicketRepository
 {
+    use ConditionalStatusUpdate;
+
     private const SELECT = 'SELECT t.*, c.name AS company_name, o.name AS opened_by_name, a.name AS assigned_to_name, w.id AS active_work_order_id
                             FROM tickets t
                             JOIN companies c ON c.id = t.company_id
@@ -69,28 +72,57 @@ final class TicketRepository
         if (!$from->canTransitionTo($to)) {
             throw new BusinessRuleException("Um chamado \"{$from->label()}\" não pode passar para \"{$to->label()}\".");
         }
-        $sets = ['status = ?', 'updated_at = ?'];
-        $params = [$to->value, $this->clock->sql()];
-        foreach ($extra as $column => $value) {
-            if (!in_array($column, self::TRANSITION_COLUMNS, true)) {
-                throw new InvalidArgumentException("Coluna não permitida: {$column}");
-            }
-            $sets[] = "{$column} = ?";
-            $params[] = $value;
-        }
-        array_push($params, $id, $from->value);
+        $this->updateStatus('tickets', $id, $from, $to, $extra, self::TRANSITION_COLUMNS, 'O chamado mudou de situação enquanto você agia. Atualize a página e confira.');
+    }
 
-        $changed = $this->db->execute('UPDATE tickets SET ' . implode(', ', $sets) . ' WHERE id = ? AND status = ?', $params);
+    /**
+     * Troca o responsável de um chamado em atendimento (transferência ou usuário que saiu da equipe).
+     */
+    public function reassign(int $id, int $ownerId): void
+    {
+        $changed = $this->db->execute(
+            'UPDATE tickets SET assigned_to = ?, updated_at = ? WHERE id = ? AND status IN (' . Sql::in(TicketStatus::inServiceCases()) . ')',
+            [$ownerId, $this->clock->sql(), $id],
+        );
         if ($changed === 0) {
-            throw new BusinessRuleException('O chamado mudou de situação enquanto você agia. Atualize a página e confira.');
+            throw new BusinessRuleException('O chamado não está mais em atendimento. Atualize a página e confira.');
         }
     }
 
     /**
-     * @param array{status?: string, priority?: string, category?: string, search?: string, scope?: string, company_id?: int} $filters
+     * Chamados em atendimento sob responsabilidade do usuário (para transferir antes de desativá-lo).
+     *
+     * @return list<int>
+     */
+    public function inServiceAssignedTo(int $userId): array
+    {
+        $rows = $this->db->fetchAll(
+            'SELECT id FROM tickets WHERE assigned_to = ? AND status IN (' . Sql::in(TicketStatus::inServiceCases()) . ') ORDER BY id',
+            [$userId],
+        );
+
+        return array_map(static fn (array $r): int => (int) $r['id'], $rows);
+    }
+
+    /**
+     * Resolvidos há mais tempo que o limite, sem resposta do cliente (encerramento automático).
+     *
+     * @return list<int>
+     */
+    public function resolvedBefore(string $threshold): array
+    {
+        $rows = $this->db->fetchAll(
+            'SELECT id FROM tickets WHERE status = ? AND resolved_at < ? ORDER BY resolved_at LIMIT 200',
+            [TicketStatus::Resolved->value, $threshold],
+        );
+
+        return array_map(static fn (array $r): int => (int) $r['id'], $rows);
+    }
+
+    /**
      * @return list<Ticket>
      */
-    public function list(User $viewer, array $filters, int $limit, int $offset): array
+    public function list(User $viewer, TicketFilters $filters, int $limit, int $offset): array
     {
         [$where, $params] = $this->where($viewer, $filters);
         array_push($params, $limit, $offset);
@@ -103,10 +135,7 @@ final class TicketRepository
         return array_map(Ticket::fromRow(...), $rows);
     }
 
-    /**
-     * @param array{status?: string, priority?: string, category?: string, search?: string, scope?: string, company_id?: int} $filters
-     */
-    public function count(User $viewer, array $filters): int
+    public function count(User $viewer, TicketFilters $filters): int
     {
         [$where, $params] = $this->where($viewer, $filters);
 
@@ -114,14 +143,18 @@ final class TicketRepository
     }
 
     /**
-     * Contagem por situação dentro do que o usuário pode ver.
+     * Contagem das situações pedidas, dentro do que o usuário pode ver (usa tickets_status_idx).
      *
-     * @return array<string, int>
+     * @param list<TicketStatus> $statuses
+     * @return array<string, int> valor da situação => quantidade (as não pedidas ficam com 0)
      */
-    public function countByStatus(User $viewer): array
+    public function countByStatus(User $viewer, array $statuses): array
     {
-        [$where, $params] = $this->where($viewer, []);
-        $rows = $this->db->fetchAll("SELECT t.status, COUNT(*) AS total FROM tickets t WHERE {$where} GROUP BY t.status", $params);
+        [$where, $params] = $this->where($viewer, new TicketFilters(TicketListView::All));
+        $rows = $this->db->fetchAll(
+            "SELECT t.status, COUNT(*) AS total FROM tickets t WHERE {$where} AND t.status IN (" . Sql::in($statuses) . ') GROUP BY t.status',
+            $params,
+        );
         $result = array_fill_keys(array_map(static fn (TicketStatus $s): string => $s->value, TicketStatus::cases()), 0);
         foreach ($rows as $row) {
             $result[(string) $row['status']] = (int) $row['total'];
@@ -188,10 +221,11 @@ final class TicketRepository
      */
     private static function technicianScope(): string
     {
+        // Parte das OS do técnico (índice por técnico) e das disponíveis (índice parcial da fila),
+        // em vez de testar OS a OS para cada chamado da listagem.
         return sprintf(
-            "EXISTS (SELECT 1 FROM work_orders w2
-                     LEFT JOIN work_order_technicians m ON m.work_order_id = w2.id AND m.technician_id = ?
-                     WHERE w2.ticket_id = t.id AND (m.technician_id IS NOT NULL OR w2.status = '%s'))",
+            "t.id IN (SELECT m.ticket_id FROM work_order_technicians wt JOIN work_orders m ON m.id = wt.work_order_id WHERE wt.technician_id = ?
+                      UNION SELECT a.ticket_id FROM work_orders a WHERE a.status = '%s')",
             WorkOrderStatus::Available->value,
         );
     }
@@ -202,10 +236,9 @@ final class TicketRepository
     }
 
     /**
-     * @param array{status?: string, priority?: string, category?: string, search?: string, scope?: string, company_id?: int} $filters
      * @return array{0: string, 1: list<mixed>}
      */
-    private function where(User $viewer, array $filters): array
+    private function where(User $viewer, TicketFilters $filters): array
     {
         $where = ['TRUE'];
         $params = [];
@@ -219,37 +252,32 @@ final class TicketRepository
             $params[] = $viewer->id;
         }
 
-        $status = $filters['status'] ?? '';
-        if ($status === 'active') {
+        $statuses = $filters->statuses();
+        if ($filters->status === TicketListView::Active) {
             $where[] = 'NOT t.is_finished';
-        } elseif ($status === 'queue') {
-            $where[] = 't.status IN (' . Sql::in(TicketStatus::queueCases()) . ')';
-        } elseif (TicketStatus::tryFrom($status) !== null) {
-            $where[] = 't.status = ?';
-            $params[] = $status;
+        } elseif ($statuses !== null) {
+            $where[] = 't.status IN (' . Sql::in($statuses) . ')';
         }
-        $priority = Priority::tryFrom($filters['priority'] ?? '');
-        if ($priority !== null) {
+        if ($filters->priority !== null) {
             $where[] = 't.priority = ?';
-            $params[] = $priority->value;
+            $params[] = $filters->priority->value;
         }
-        $category = Category::tryFrom($filters['category'] ?? '');
-        if ($category !== null) {
+        if ($filters->category !== null) {
             $where[] = 't.category = ?';
-            $params[] = $category->value;
+            $params[] = $filters->category->value;
         }
-        if (($filters['scope'] ?? '') === 'mine') {
+        if ($filters->mine) {
             $where[] = 't.assigned_to = ?';
             $params[] = $viewer->id;
         }
-        if (isset($filters['company_id']) && $filters['company_id'] > 0) {
+        if ($filters->companyId !== null) {
             $where[] = 't.company_id = ?';
-            $params[] = $filters['company_id'];
+            $params[] = $filters->companyId;
         }
-        $search = trim($filters['search'] ?? '');
+        $search = $filters->search;
         if ($search !== '') {
             $number = ltrim((string) preg_replace('/\D/', '', $search), '0');
-            if (preg_match('/^(ch-?)?\d+$/i', $search) === 1 && $number !== '') {
+            if (preg_match('/^(ch-?)?\d+$/i', $search) === 1 && $number !== '' && strlen($number) <= 18) {
                 $where[] = 't.id = ?';
                 $params[] = (int) $number;
             } else {

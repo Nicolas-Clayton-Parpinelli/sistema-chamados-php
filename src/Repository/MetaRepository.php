@@ -18,7 +18,6 @@ final class MetaRepository
     ) {
     }
 
-
     /**
      * Reserva a tarefa se a última execução tiver mais de $minutes minutos. É atômico: com várias
      * requisições chegando juntas, só uma ganha (as outras esperam a trava da linha e desistem).
@@ -26,13 +25,19 @@ final class MetaRepository
     public function claim(string $key, int $minutes): bool
     {
         $now = $this->clock->now();
+        $threshold = $this->clock->sql($now->modify("-{$minutes} minutes"));
+        // Leitura barata antes: na imensa maioria das requisições a tarefa não está vencida
+        // e nada é gravado nem travado.
+        if ($this->db->fetchValue('SELECT 1 FROM app_meta WHERE key = ? AND updated_at >= ?', [$key, $threshold]) !== null) {
+            return false;
+        }
 
         return $this->db->fetchValue(
             "INSERT INTO app_meta (key, value, updated_at) VALUES (?, 'ok', ?)
              ON CONFLICT (key) DO UPDATE SET updated_at = EXCLUDED.updated_at
              WHERE app_meta.updated_at < ?
              RETURNING key",
-            [$key, $this->clock->sql($now), $this->clock->sql($now->modify("-{$minutes} minutes"))],
+            [$key, $this->clock->sql($now), $threshold],
         ) !== null;
     }
 

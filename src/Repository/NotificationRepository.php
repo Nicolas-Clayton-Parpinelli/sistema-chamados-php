@@ -18,7 +18,7 @@ final class NotificationRepository
     }
 
     /**
-     * Grava a mesma notificação para vários usuários num único INSERT.
+     * Grava a mesma notificação para vários usuários num único INSERT. Usuários desativados ficam de fora.
      *
      * @param list<int> $userIds
      */
@@ -29,8 +29,9 @@ final class NotificationRepository
         }
         $this->db->execute(
             'INSERT INTO notifications (user_id, ticket_id, type, message, created_at)
-             SELECT DISTINCT unnest(?::bigint[]), ?::bigint, ?, ?, ?::timestamptz',
-            [Database::intArray($userIds), $ticketId, $type->value, $message, $this->clock->sql()],
+             SELECT u.id, ?::bigint, ?, ?, ?::timestamptz
+             FROM users u WHERE u.id = ANY (?::bigint[]) AND u.is_active',
+            [$ticketId, $type->value, $message, $this->clock->sql(), Database::intArray($userIds)],
         );
     }
 

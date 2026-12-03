@@ -14,6 +14,8 @@ enum NotificationType: string
     case TicketClosed = 'ticket.closed';
     case TicketReopened = 'ticket.reopened';
     case TicketCommented = 'ticket.commented';
+    case TicketTransferred = 'ticket.transferred';
+    case TicketAutoClosed = 'ticket.auto_closed';
     case WorkOrderAvailable = 'work_order.available';
     case WorkOrderCreated = 'work_order.created';
     case WorkOrderAccepted = 'work_order.accepted';
@@ -22,6 +24,7 @@ enum NotificationType: string
     case WorkOrderCancelled = 'work_order.cancelled';
     case WorkOrderEscalated = 'work_order.escalated';
     case WorkOrderOverdue = 'work_order.overdue';
+    case WorkOrderAwaitingDecision = 'work_order.awaiting_decision';
     case TechnicianAdded = 'technician.added';
     case TechnicianRemoved = 'technician.removed';
     case TechnicianLeft = 'technician.left';

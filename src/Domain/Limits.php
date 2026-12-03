@@ -34,4 +34,10 @@ final class Limits
     public const COMMENT_MAX = 5000;
     /** Chamado encerrado pode ser reaberto pelo cliente até este número de dias depois. */
     public const REOPEN_WINDOW_DAYS = 30;
+    /** Chamado resolvido sem resposta do cliente é encerrado automaticamente depois destes dias. */
+    public const AUTO_CLOSE_DAYS = 7;
+    public const MAX_TECHNICIANS_PER_WORK_ORDER = 5;
+    /** Retenção: notificações lidas e registros de auditoria. */
+    public const READ_NOTIFICATIONS_RETENTION_DAYS = 90;
+    public const AUDIT_RETENTION_DAYS = 365;
 }
