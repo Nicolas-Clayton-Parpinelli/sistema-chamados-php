@@ -384,12 +384,15 @@ final class HttpTest extends IntegrationTestCase
     public function testDeniedAccessIsAuditedOncePerPersonEvenBehindTheSameIp(): void
     {
         // Duas pessoas da mesma empresa (mesmo IP) batendo em página proibida: cada uma tem o seu registro.
+        $statuses = [];
         $this->loginAs(Role::Attendant);
-        self::assertSame(403, $this->request('GET', '/users')->status);
-        self::assertSame(403, $this->request('GET', '/users')->status);
+        $statuses[] = $this->request('GET', '/users')->status;
+        $statuses[] = $this->request('GET', '/users')->status;
         $this->post('/logout');
         $this->loginAs(Role::Attendant);
-        self::assertSame(403, $this->request('GET', '/users')->status);
+        $statuses[] = $this->request('GET', '/users')->status;
+
+        self::assertSame([403, 403, 403], $statuses);
 
         self::assertSame(2, $this->countRows('audit_logs', "action = 'access.denied'"));
         self::assertSame(2, $this->countRows('audit_logs', "action = 'access.denied' AND user_id IS NOT NULL"));
