@@ -77,6 +77,7 @@ final class PagesSmokeTest extends IntegrationTestCase
             $response = $this->get($path);
             self::assertSame(200, $response->status, "{$email} deveria abrir {$path}");
             self::assertStringNotContainsString('Erro interno', $response->body, $path);
+            self::assertSame([], Html::duplicateAttributes($response->body), "{$path}: atributo repetido");
         }
         foreach ($denied as $path) {
             self::assertContains($this->get($path)->status, [403, 404], "{$email} não deveria abrir {$path}");

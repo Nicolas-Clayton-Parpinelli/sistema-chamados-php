@@ -38,7 +38,7 @@ $role = $view->old('role', $editing?->role->value ?? 'attendant');
         <div class="form-row">
             <div class="field">
                 <label for="role">Perfil <span class="required" aria-hidden="true">*</span></label>
-                <select class="input" id="role" name="role" required aria-describedby="role-hint"<?= $view->fieldAttrs('role') ?>>
+                <select class="input" id="role" name="role" required<?= $view->fieldAttrs('role', 'role-hint') ?>>
                     <?php foreach (Role::cases() as $option): ?>
                         <option value="<?= e($option->value) ?>"<?= $role === $option->value ? ' selected' : '' ?><?= $protected && $role !== $option->value ? ' disabled' : '' ?>><?= e($option->label()) ?></option>
                     <?php endforeach; ?>
@@ -66,7 +66,7 @@ $role = $view->old('role', $editing?->role->value ?? 'attendant');
             <div class="form-row">
                 <div class="field">
                     <label for="password"><?= $isEdit ? 'Nova senha (deixe em branco para manter)' : 'Senha' ?><?= $isEdit ? '' : ' <span class="required" aria-hidden="true">*</span>' ?></label>
-                    <input class="input" id="password" name="password" type="password" autocomplete="new-password" minlength="<?= Limits::PASSWORD_MIN ?>" maxlength="<?= Limits::PASSWORD_MAX_BYTES ?>" aria-describedby="pw-hint"<?= $isEdit ? '' : ' required' ?><?= $view->fieldAttrs('password') ?>>
+                    <input class="input" id="password" name="password" type="password" autocomplete="new-password" minlength="<?= Limits::PASSWORD_MIN ?>" maxlength="<?= Limits::PASSWORD_MAX_BYTES ?>"<?= $isEdit ? '' : ' required' ?><?= $view->fieldAttrs('password', 'pw-hint') ?>>
                     <p class="field__hint" id="pw-hint">Mínimo de 8 caracteres, com letras e números.</p>
                     <?= $view->fieldError('password') ?>
                 </div>

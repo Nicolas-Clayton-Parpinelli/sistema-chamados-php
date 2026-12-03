@@ -162,6 +162,20 @@ final class HttpTest extends IntegrationTestCase
         self::assertSame('Oi', ((array) $session->getFlash('old'))['title'] ?? null);
     }
 
+    public function testFieldWithHintAndErrorAnnouncesBothInOneAttribute(): void
+    {
+        $this->loginAs(Role::Admin);
+
+        $this->request('POST', '/users', ['_token' => $this->service(Csrf::class)->token(), 'name' => 'Novo', 'email' => 'novo@example.com', 'role' => 'attendant', 'password' => '123'], ['referer' => 'https://app.example/users/new']);
+        $page = $this->request('GET', '/users/new');
+
+        self::assertSame(1, preg_match('/<input[^>]*id="password"[^>]*>/', $page->body, $input));
+        self::assertSame(1, substr_count($input[0], 'aria-describedby='), 'Atributo repetido: o leitor de tela anunciaria só um deles.');
+        self::assertStringContainsString('aria-describedby="pw-hint password-error"', $input[0]);
+        self::assertStringContainsString('aria-invalid="true"', $input[0]);
+        self::assertSame([], Html::duplicateAttributes($page->body));
+    }
+
     public function testUserContentIsEscapedInPages(): void
     {
         $this->loginAs(Role::Client);
@@ -306,6 +320,8 @@ final class HttpTest extends IntegrationTestCase
         self::assertSame(422, $response->status);
         self::assertNull($response->header('Location'));
         self::assertStringContainsString('não pode', $response->body);
+        self::assertStringContainsString('href="/tickets/' . $ticketId . '"', $response->body, 'A página de aviso leva de volta ao chamado.');
+        self::assertStringNotContainsString('Voltar ao chamado', $this->request('GET', '/tickets/999999/edit')->body, 'No 404 o próprio chamado pode não existir.');
     }
 
     public function testRejectedActionFormKeepsTheTypedTextAndReopens(): void
@@ -324,7 +340,7 @@ final class HttpTest extends IntegrationTestCase
 
         self::assertMatchesRegularExpression('#<details class="action" open>\s*<summary>.{0,300}?Reabrir chamado#s', $page);
         self::assertStringContainsString('id="reason-error"', $page);
-        self::assertStringContainsString('aria-describedby="reason-error"', $page);
+        self::assertStringContainsString('aria-describedby="reopen-hint reason-error"', $page);
     }
 
     public function testAnonymousNoiseIsAuditedOncePerWindow(): void

@@ -58,7 +58,7 @@ $open = static fn (string $form, bool $default = false): string => $default || $
                     <label class="label" for="resolution">Solução aplicada</label>
                     <textarea class="input" id="resolution" name="resolution" rows="3" required minlength="<?= Limits::RESOLUTION_MIN ?>" maxlength="<?= Limits::TEXT_MAX ?>" placeholder="Ex.: senha redefinida por acesso remoto"<?= $view->formFieldAttrs('resolve', 'resolution', 'resolution-hint') ?>><?= e($view->formOld('resolve', 'resolution')) ?></textarea>
                     <?= $view->formFieldError('resolve', 'resolution') ?>
-                    <p class="field__hint" id="resolution-hint">O cliente recebe a solução e confirma o encerramento (ou reabre).</p>
+                    <p class="field__hint" id="resolution-hint">Mínimo de <?= Limits::RESOLUTION_MIN ?> caracteres. O cliente recebe a solução e confirma o encerramento (ou reabre).</p>
                     <button class="btn btn--success" type="submit">Marcar como resolvido</button>
                 </form>
             </details>
@@ -77,8 +77,9 @@ $open = static fn (string $form, bool $default = false): string => $default || $
                 <form class="action__body" method="post" action="/tickets/<?= e($ticket->id) ?>/reopen">
                     <?= $view->csrfField() ?><?= $view->formTag('reopen') ?>
                     <label class="label" for="reopen-reason">O que ainda não está funcionando?</label>
-                    <textarea class="input" id="reopen-reason" name="reason" rows="3" required minlength="<?= Limits::REOPEN_REASON_MIN ?>" maxlength="<?= Limits::REASON_MAX ?>"<?= $view->formFieldAttrs('reopen', 'reason') ?>><?= e($view->formOld('reopen', 'reason')) ?></textarea>
+                    <textarea class="input" id="reopen-reason" name="reason" rows="3" required minlength="<?= Limits::REOPEN_REASON_MIN ?>" maxlength="<?= Limits::REASON_MAX ?>"<?= $view->formFieldAttrs('reopen', 'reason', 'reopen-hint') ?>><?= e($view->formOld('reopen', 'reason')) ?></textarea>
                     <?= $view->formFieldError('reopen', 'reason') ?>
+                    <p class="field__hint" id="reopen-hint">Mínimo de <?= Limits::REOPEN_REASON_MIN ?> caracteres. O chamado volta para a fila com este texto.</p>
                     <button class="btn" type="submit">Reabrir</button>
                 </form>
             </details>

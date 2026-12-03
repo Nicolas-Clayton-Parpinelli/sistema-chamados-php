@@ -29,9 +29,9 @@ $open = static fn (string $form, bool $default = false): string => $default || $
             <form class="action__body" method="post" action="/work-orders/<?= e($wo->id) ?>/complete">
                 <?= $view->csrfField() ?><?= $view->formTag('complete') ?>
                 <label class="label" for="complete-notes"><?= $overdue ? 'O que foi feito e por que atrasou' : 'O que foi feito' ?></label>
-                <textarea class="input" id="complete-notes" name="notes" rows="3" required minlength="<?= $minReport ?>" maxlength="<?= Limits::TEXT_MAX ?>" placeholder="Descreva o serviço realizado, peças trocadas e testes feitos."<?= $view->formFieldAttrs('complete', 'notes', $overdue ? 'complete-hint' : null) ?>><?= e($view->formOld('complete', 'notes')) ?></textarea>
+                <textarea class="input" id="complete-notes" name="notes" rows="3" required minlength="<?= $minReport ?>" maxlength="<?= Limits::TEXT_MAX ?>" placeholder="Descreva o serviço realizado, peças trocadas e testes feitos."<?= $view->formFieldAttrs('complete', 'notes', 'complete-hint') ?>><?= e($view->formOld('complete', 'notes')) ?></textarea>
                 <?= $view->formFieldError('complete', 'notes') ?>
-                <?php if ($overdue): ?><p class="field__hint" id="complete-hint">A OS está atrasada: a justificativa é obrigatória (mín. <?= $minReport ?> caracteres).</p><?php endif; ?>
+                <p class="field__hint" id="complete-hint"><?= $overdue ? 'A OS está atrasada: explique também o motivo do atraso. ' : '' ?>Mínimo de <?= $minReport ?> caracteres.</p>
                 <button class="btn btn--success" type="submit"><?= icon('check') ?> Registrar conclusão</button>
             </form>
         </details>
@@ -45,7 +45,7 @@ $open = static fn (string $form, bool $default = false): string => $default || $
                 <label class="label" for="finish-justification">Justificativa</label>
                 <textarea class="input" id="finish-justification" name="justification" rows="3" required minlength="<?= Limits::OVERDUE_JUSTIFICATION_MIN ?>" maxlength="<?= Limits::TEXT_MAX ?>"<?= $view->formFieldAttrs('finish', 'justification', 'finish-hint') ?>><?= e($view->formOld('finish', 'justification')) ?></textarea>
                 <?= $view->formFieldError('finish', 'justification') ?>
-                <p class="field__hint" id="finish-hint">Quem ficou na equipe já concluiu, mas alguém saiu sem terminar. Conclua aqui se o serviço está completo, ou chame um técnico de apoio para o que faltou.</p>
+                <p class="field__hint" id="finish-hint">Mínimo de <?= Limits::OVERDUE_JUSTIFICATION_MIN ?> caracteres. Quem ficou na equipe já concluiu, mas alguém saiu sem terminar. Conclua aqui se o serviço está completo, ou chame um técnico de apoio para o que faltou.</p>
                 <button class="btn btn--success" type="submit">Concluir OS e resolver o chamado</button>
             </form>
         </details>

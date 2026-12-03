@@ -55,7 +55,7 @@ assert($user !== null);
                 </div>
                 <div class="field">
                     <label for="password">Nova senha</label>
-                    <input class="input" id="password" name="password" type="password" autocomplete="new-password" minlength="<?= Limits::PASSWORD_MIN ?>" maxlength="<?= Limits::PASSWORD_MAX_BYTES ?>" required aria-describedby="password-hint"<?= $view->fieldAttrs('password') ?>>
+                    <input class="input" id="password" name="password" type="password" autocomplete="new-password" minlength="<?= Limits::PASSWORD_MIN ?>" maxlength="<?= Limits::PASSWORD_MAX_BYTES ?>" required<?= $view->fieldAttrs('password', 'password-hint') ?>>
                     <p class="field__hint" id="password-hint">Mínimo de 8 caracteres, com letras e números.</p>
                     <?= $view->fieldError('password') ?>
                 </div>

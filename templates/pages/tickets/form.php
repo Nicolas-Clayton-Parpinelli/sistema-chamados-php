@@ -60,7 +60,7 @@ $value = static fn (string $field, string $current): string => $view->old($field
                 <?php if ($canPriority): ?>
                     <div class="field">
                         <label for="priority">Prioridade <span class="required" aria-hidden="true">*</span></label>
-                        <select class="input" id="priority" name="priority" required aria-describedby="priority-hint"<?= $view->fieldAttrs('priority') ?>>
+                        <select class="input" id="priority" name="priority" required<?= $view->fieldAttrs('priority', 'priority-hint') ?>>
                             <?php foreach (Priority::cases() as $priority): ?>
                                 <option value="<?= e($priority->value) ?>"<?= $value('priority', $ticket?->priority->value ?? 'medium') === $priority->value ? ' selected' : '' ?>><?= e($priority->label()) ?> — atendimento em até <?= e($priority->slaHours()) ?> h</option>
                             <?php endforeach; ?>
