@@ -40,6 +40,8 @@ jobs:
       - name: Estilo de código (PHP-CS-Fixer)
         run: vendor/bin/php-cs-fixer fix --dry-run --diff --using-cache=no
       - name: Análise estática (PHPStan nível 8)
+        # Roda mesmo se o estilo falhar, para mostrar todos os problemas de uma vez.
+        if: success() || failure()
         run: vendor/bin/phpstan analyse --no-progress --memory-limit=512M
 
   testes:

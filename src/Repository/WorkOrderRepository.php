@@ -367,9 +367,9 @@ final class WorkOrderRepository
             return [];
         }
         $rows = $this->db->fetchAll(
-            "SELECT m.*, u.name, u.phone FROM work_order_technicians m JOIN users u ON u.id = m.technician_id
+            'SELECT m.*, u.name, u.phone FROM work_order_technicians m JOIN users u ON u.id = m.technician_id
              WHERE m.work_order_id = ANY (?::bigint[])
-             ORDER BY m.status = ?, m.role = ?, m.joined_at, m.id",
+             ORDER BY m.status = ?, m.role = ?, m.joined_at, m.id',
             [Database::intArray($ids), MemberStatus::Left->value, TechnicianRole::Support->value],
         );
         $teams = [];
