@@ -103,6 +103,19 @@ final class ResponsibilityTest extends IntegrationTestCase
         self::assertSame(1, $this->countRows('ticket_events', "ticket_id = ? AND action = 'ticket.transferred' AND description LIKE '%desativado%'", [$ticketId]));
     }
 
+    public function testDeactivatingAttendantAlsoPassesOnResolvedTicketsWaitingForTheClient(): void
+    {
+        [$ticketId, $attendant] = $this->assumedTicket();
+        $this->tickets->resolveRemotely($attendant, $ticketId, 'Senha redefinida por acesso remoto.');
+        $admin = $this->user(Role::Admin);
+
+        $this->service(UserService::class)->setActive($admin, $attendant->id, false);
+
+        self::assertSame($admin->id, $this->owner($ticketId), 'Se o cliente reabrir ou responder, alguém ativo recebe.');
+        self::assertSame('resolved', $this->ticketStatus($ticketId));
+        self::assertFalse((bool) $this->db->fetchValue('SELECT is_active FROM users WHERE id = ?', [$attendant->id]));
+    }
+
     public function testDemotingTechnicianRemovesHimFromActiveWorkOrders(): void
     {
         [$ticketId, $attendant] = $this->assumedTicket();

@@ -58,7 +58,8 @@ final class MigratorTest extends IntegrationTestCase
         try {
             $this->migrator()->migrate();
             self::fail('A migration quebrada deveria falhar');
-        } catch (\PDOException) {
+        } catch (\PDOException $e) {
+            self::assertSame('42P01', (string) $e->getCode(), 'tabela inexistente');
         }
 
         self::assertSame(['001_ok'], array_column($this->db->fetchAll('SELECT version FROM schema_migrations ORDER BY version'), 'version'));

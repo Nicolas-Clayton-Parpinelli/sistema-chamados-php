@@ -155,7 +155,7 @@ final class TicketFlowTest extends IntegrationTestCase
         $this->service(TicketService::class)->get($stranger, $ticketId);
     }
 
-    public function testEditingTicketWithActiveWorkOrderNotifiesTeam(): void
+    public function testClientEditsUntilTheTechnicianAcceptsAndThenTheContentIsLocked(): void
     {
         $client = $this->user(Role::Client);
         $attendant = $this->user(Role::Attendant);
@@ -172,8 +172,9 @@ final class TicketFlowTest extends IntegrationTestCase
         self::assertSame(1, $this->countRows('ticket_events', "ticket_id = ? AND action = 'ticket.edited'", [$ticketId]));
 
         $workOrders->accept($technician, $workOrderId);
-        // Em atendimento o conteúdo fica travado.
+        // Em atendimento o conteúdo fica travado para o cliente.
         $this->expectException(BusinessRuleException::class);
+        $this->expectExceptionMessage('O atendimento já começou');
         $tickets->update($client, $ticketId, $this->ticketInput());
     }
 
@@ -216,6 +217,23 @@ final class TicketFlowTest extends IntegrationTestCase
         self::assertSame('closed', $this->ticketStatus($ticketId));
     }
 
+    public function testClosedTicketReopensOnTheLastDayOfTheWindowAndGoesBackToTriageWithoutOwner(): void
+    {
+        $client = $this->user(Role::Client);
+        $attendant = $this->user(Role::Attendant);
+        $tickets = $this->service(TicketService::class);
+        $ticketId = $tickets->open($client, $this->ticketInput());
+        $tickets->assume($attendant, $ticketId);
+        $tickets->resolveRemotely($attendant, $ticketId, 'Configuração corrigida por acesso remoto.');
+        $tickets->close($client, $ticketId);
+
+        $this->clock->travel('+' . (Limits::REOPEN_WINDOW_DAYS - 1) . ' days +23 hours');
+        $tickets->reopen($client, $ticketId, 'Voltou a falhar depois de algumas semanas.');
+
+        $row = $this->db->fetchOne('SELECT status, assigned_to, assumed_at, reopen_count FROM tickets WHERE id = ?', [$ticketId]);
+        self::assertSame(['status' => 'reopened', 'assigned_to' => null, 'assumed_at' => null, 'reopen_count' => 1], $row);
+    }
+
     public function testPriorityChangeRecalculatesDeadlineOfAvailableWorkOrder(): void
     {
         $client = $this->user(Role::Client);
@@ -248,7 +266,8 @@ final class TicketFlowTest extends IntegrationTestCase
         try {
             $tickets->open($client, $this->ticketInput());
             self::fail('Limite por hora deveria valer');
-        } catch (BusinessRuleException) {
+        } catch (BusinessRuleException $e) {
+            self::assertStringStartsWith('Você abriu muitos chamados na última hora', $e->getMessage());
         }
 
         $this->clock->travel('+61 minutes');

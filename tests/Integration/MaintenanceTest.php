@@ -16,6 +16,8 @@ final class MaintenanceTest extends IntegrationTestCase
     {
         $admin = $this->user(Role::Admin);
         $attendant = $this->user(Role::Attendant);
+        $otherAttendant = $this->user(Role::Attendant);
+        $technician = $this->user(Role::Technician);
         $client = $this->user(Role::Client);
         $ticketId = $this->service(TicketService::class)->open($client, $this->ticketInput(['priority' => 'low']));
         $this->service(TicketService::class)->assume($attendant, $ticketId);
@@ -27,7 +29,11 @@ final class MaintenanceTest extends IntegrationTestCase
         $this->clock->travel('+31 minutes');
         self::assertSame(1, $maintenance->run()['escalated']);
         self::assertSame(0, $maintenance->run()['escalated'], 'não repete o alerta');
-        self::assertSame(1, $this->countRows('notifications', "user_id = ? AND type = 'work_order.escalated'", [$admin->id]));
+        // Avisa toda a equipe de atendimento (atendentes e administradores), não os técnicos.
+        foreach ([$admin, $attendant, $otherAttendant] as $staff) {
+            self::assertSame(1, $this->countRows('notifications', "user_id = ? AND type = 'work_order.escalated'", [$staff->id]), $staff->name);
+        }
+        self::assertSame(0, $this->countRows('notifications', "user_id = ? AND type = 'work_order.escalated'", [$technician->id]));
     }
 
     public function testEscalationCountsFromWhenTheWorkOrderReturnedToTheQueue(): void
@@ -105,14 +111,20 @@ final class MaintenanceTest extends IntegrationTestCase
     public function testCleansOldReadNotifications(): void
     {
         $user = $this->user(Role::Attendant);
+        // Datas pelo relógio do teste (o mesmo que a limpeza usa), nunca pelo now() do banco.
+        $now = $this->clock->now();
+        $old = $this->clock->sql($now->modify('-' . (Limits::READ_NOTIFICATIONS_RETENTION_DAYS + 1) . ' days'));
+        $recent = $this->clock->sql($now->modify('-' . (Limits::READ_NOTIFICATIONS_RETENTION_DAYS - 1) . ' days'));
         $this->db->execute(
             "INSERT INTO notifications (user_id, type, message, read_at, created_at) VALUES
-             (?, ?, 'antiga e lida', now(), '2025-01-01'), (?, ?, 'antiga não lida', NULL, '2025-01-01'), (?, ?, 'recente', now(), now())",
-            [$user->id, 'ticket.commented', $user->id, 'ticket.commented', $user->id, 'ticket.commented'],
+             (?, 'ticket.commented', 'antiga e lida', ?, ?), (?, 'ticket.commented', 'antiga não lida', NULL, ?), (?, 'ticket.commented', 'recente', ?, ?)",
+            [$user->id, $old, $old, $user->id, $old, $user->id, $recent, $recent],
         );
 
         $this->service(MaintenanceService::class)->run();
 
-        self::assertSame(2, $this->countRows('notifications', 'user_id = ?', [$user->id]));
+        // Some só a antiga já lida; a não lida (mesmo velha) e a recente ficam.
+        $left = array_column($this->db->fetchAll('SELECT message FROM notifications WHERE user_id = ? ORDER BY message', [$user->id]), 'message');
+        self::assertSame(['antiga não lida', 'recente'], $left);
     }
 }

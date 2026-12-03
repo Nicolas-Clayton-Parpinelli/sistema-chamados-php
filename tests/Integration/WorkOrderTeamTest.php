@@ -57,6 +57,22 @@ final class WorkOrderTeamTest extends IntegrationTestCase
         self::assertSame('primary', $this->db->fetchValue('SELECT role FROM work_order_technicians WHERE technician_id = ?', [$first->id]));
     }
 
+    public function testAcceptTellsTheCompanyWhoIsComingAndTheTicketOwner(): void
+    {
+        $id = $this->openWorkOrder();
+        $companyId = $this->db->fetchInt('SELECT t.company_id FROM work_orders w JOIN tickets t ON t.id = w.ticket_id WHERE w.id = ?', [$id]);
+        $client = $this->db->fetchInt("SELECT id FROM users WHERE company_id = ? AND role = 'client'", [$companyId]);
+        $technician = $this->user(Role::Technician, name: 'Rafael Campos');
+
+        $this->workOrders->accept($technician, $id);
+
+        $toClient = $this->db->fetchValue("SELECT message FROM notifications WHERE user_id = ? AND type = 'work_order.accepted'", [$client]);
+        self::assertIsString($toClient);
+        self::assertStringStartsWith('O técnico Rafael Campos vai atender o chamado', $toClient);
+        self::assertSame(1, $this->countRows('notifications', "user_id = ? AND type = 'work_order.accepted'", [$this->attendant->id]));
+        self::assertSame(0, $this->countRows('notifications', 'user_id = ?', [$technician->id]), 'quem aceitou não é avisado da própria ação');
+    }
+
     public function testPrimaryCanCallSupportButSupportCannot(): void
     {
         $id = $this->openWorkOrder();
@@ -159,7 +175,8 @@ final class WorkOrderTeamTest extends IntegrationTestCase
         try {
             $this->workOrders->finishByStaff($primary, $id, 'O serviço do apoio não era necessário.');
             self::fail('Técnico não pode concluir pela equipe');
-        } catch (AuthorizationException) {
+        } catch (AuthorizationException $e) {
+            self::assertSame('Esta ação é da equipe de atendimento.', $e->getMessage());
         }
         $this->workOrders->finishByStaff($this->attendant, $id, 'O serviço do apoio não era necessário, tudo testado.');
         self::assertSame('completed', $this->workOrderStatus($id));

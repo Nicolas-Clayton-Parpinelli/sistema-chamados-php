@@ -65,7 +65,8 @@ final class AdministrationTest extends IntegrationTestCase
         try {
             $this->service(UserService::class)->setActive($admin, $admin->id, false);
             self::fail('Não pode se desativar');
-        } catch (BusinessRuleException) {
+        } catch (BusinessRuleException $e) {
+            self::assertSame('Você não pode desativar a sua própria conta.', $e->getMessage());
             self::assertSame(1, $this->countRows('users', 'is_active'));
         }
 

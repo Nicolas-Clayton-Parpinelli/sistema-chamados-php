@@ -94,7 +94,11 @@ final class SecurityTest extends IntegrationTestCase
     public function testSqlInjectionInFiltersIsHarmless(): void
     {
         $client = $this->user(Role::Client);
+        $stranger = $this->user(Role::Client);
         $repo = $this->service(\App\Repository\TicketRepository::class);
+        $tickets = $this->service(\App\Service\TicketService::class);
+        $own = $tickets->open($client, $this->ticketInput(['title' => 'Impressora do caixa']));
+        $tickets->open($stranger, $this->ticketInput(['title' => 'Chamado de outra empresa']));
 
         $filters = \App\Domain\TicketFilters::fromQuery(
             ['q' => "' OR 1=1; DROP TABLE tickets; --", 'status' => "x' OR '1'='1", 'priority' => "high' --", 'company' => '1 OR 1=1'],
@@ -106,10 +110,12 @@ final class SecurityTest extends IntegrationTestCase
         self::assertNull($filters->priority);
         self::assertNull($filters->companyId);
 
-        $results = $repo->list($client, $filters, 10, 0);
-
-        self::assertSame([], $results);
-        self::assertSame(0, $this->countRows('tickets'));
+        // A busca com aspas é só texto: não encontra nada, não vaza o chamado da outra empresa e
+        // não apaga nada. Sem a busca, o cliente continua vendo só o dele.
+        self::assertSame([], $repo->list($client, $filters, 10, 0));
+        self::assertSame(2, $this->countRows('tickets'));
+        $visible = $repo->list($client, new \App\Domain\TicketFilters(\App\Domain\TicketListView::All), 10, 0);
+        self::assertSame([$own], array_map(static fn (\App\Domain\Ticket $t): int => $t->id, $visible));
     }
 
     public function testOneIpTryingManyAccountsIsBlocked(): void
@@ -160,9 +166,11 @@ final class SecurityTest extends IntegrationTestCase
         try {
             $this->service(CompanyService::class)->setActive($admin, $companyId, false);
             self::fail('Empresa da conta de demonstração não pode ser desativada');
-        } catch (BusinessRuleException) {
+        } catch (BusinessRuleException $e) {
+            self::assertSame('As empresas usadas pelas contas de demonstração não podem ser desativadas.', $e->getMessage());
         }
         $this->expectException(BusinessRuleException::class);
+        $this->expectExceptionMessage('As contas de demonstração não podem ser desativadas.');
         $this->service(UserService::class)->setActive($admin, $clientId, false);
     }
 
