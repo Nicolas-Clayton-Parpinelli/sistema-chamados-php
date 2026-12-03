@@ -12,13 +12,25 @@ if [ -z "$DATABASE_URL" ]; then
     exit 1
 fi
 
-# O banco pode demorar a aceitar conexões (pooler acordando, container do banco subindo):
-# até 8 tentativas com espera crescente (2, 4, 6... s), cerca de 1 minuto no total.
+# O banco pode demorar a aceitar conexões (pooler acordando, container do banco subindo). O
+# migrate sai com 75 quando o problema é temporário (conexão recusada, servidor iniciando): só
+# nesse caso tenta de novo, até 8 vezes com espera crescente (2, 4, 6... s, cerca de 1 minuto).
+# Qualquer outro erro (senha errada, migration alterada, configuração inválida) para na hora,
+# com a mensagem do próprio migrate logo acima.
 attempt=1
 max_attempts=8
-until php bin/console migrate; do
+while :; do
+    status=0
+    php bin/console migrate || status=$?
+    if [ "$status" -eq 0 ]; then
+        break
+    fi
+    if [ "$status" -ne 75 ]; then
+        log "O migrate falhou com um erro que não se resolve tentando de novo (código $status). Veja a mensagem acima."
+        exit "$status"
+    fi
     if [ "$attempt" -ge "$max_attempts" ]; then
-        log "Não foi possível migrar o banco após $attempt tentativas. Confira DATABASE_URL e se o banco está no ar."
+        log "Banco indisponível depois de $attempt tentativas. Confira DATABASE_URL e se o banco está no ar (no Supabase gratuito, se o projeto não está pausado)."
         exit 1
     fi
     wait=$((attempt * 2))

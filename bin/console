@@ -4,6 +4,7 @@
 declare(strict_types=1);
 
 use App\Application;
+use App\Database\ConnectionError;
 use App\Database\DemoSeeder;
 use App\Database\Migrator;
 use App\Exception\ValidationException;
@@ -19,15 +20,18 @@ use App\Support\Config;
  *   php bin/console demo:reset-if-due  recria a demonstração se o último reset tiver mais de 24 h
  *   php bin/console maintenance:run    escalonamento, alertas de atraso e limpeza (agendar no cron)
  *   php bin/console admin:create NOME EMAIL   cria um administrador (senha lida do terminal)
+ *
+ * Saída 0 = ok; 75 = banco ainda indisponível (vale tentar de novo); 1 = erro que não passa sozinho.
  */
 
 require __DIR__ . '/../vendor/autoload.php';
 
-$config = Config::fromEnvironment(__DIR__ . '/../.env');
-$container = Application::container($config);
 $command = $argv[1] ?? 'help';
 
 try {
+    $config = Config::fromEnvironment(__DIR__ . '/../.env');
+    $container = Application::container($config);
+
     switch ($command) {
         case 'migrate':
             $ran = $container->get(Migrator::class)->migrate();
@@ -68,7 +72,16 @@ try {
                 exit(1);
             }
             echo 'Senha (mín. 8 caracteres, letras e números): ';
-            $password = trim((string) fgets(STDIN));
+            // No terminal, a senha não aparece enquanto é digitada (nem fica na tela depois).
+            $hidden = stream_isatty(STDIN) && DIRECTORY_SEPARATOR === '/' && shell_exec('stty -echo 2>/dev/null; echo ok') !== null;
+            try {
+                $password = trim((string) fgets(STDIN));
+            } finally {
+                if ($hidden) {
+                    shell_exec('stty echo 2>/dev/null');
+                    echo "\n";
+                }
+            }
             // Mesmas regras de validação da tela de usuários (UserService).
             $id = $container->get(UserService::class)->createFirstAdmin($name, $email, $password);
             echo "Administrador #{$id} criado.\n";
@@ -86,6 +99,10 @@ try {
     fwrite(STDERR, implode("\n", $e->errors) . "\n");
     exit(1);
 } catch (Throwable $e) {
+    if (ConnectionError::isTemporary($e)) {
+        fwrite(STDERR, '[banco indisponível] ' . $e->getMessage() . "\n");
+        exit(ConnectionError::EXIT_TEMPORARY);
+    }
     fwrite(STDERR, '[erro] ' . $e->getMessage() . "\n");
     exit(1);
 }
