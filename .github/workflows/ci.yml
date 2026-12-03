@@ -19,14 +19,14 @@ jobs:
     name: Estilo e análise estática
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: shivammathur/setup-php@v2
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
         with:
           php-version: '8.3'
           extensions: pdo_pgsql, mbstring, fileinfo
           coverage: none
       - name: Cache do Composer
-        uses: actions/cache@v4
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: ~/.cache/composer
           key: composer-${{ runner.os }}-${{ hashFiles('composer.lock') }}
@@ -63,14 +63,14 @@ jobs:
     env:
       TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/chamados_test
     steps:
-      - uses: actions/checkout@v5
-      - uses: shivammathur/setup-php@v2
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
         with:
           php-version: '8.3'
           extensions: pdo_pgsql, mbstring, fileinfo
           coverage: pcov
       - name: Cache do Composer
-        uses: actions/cache@v4
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: ~/.cache/composer
           key: composer-${{ runner.os }}-${{ hashFiles('composer.lock') }}
@@ -81,12 +81,20 @@ jobs:
         run: vendor/bin/phpunit --coverage-text --only-summary-for-coverage-text --coverage-clover build/clover.xml
       - name: Cobertura mínima de 85% das linhas
         run: php scripts/coverage-check.php build/clover.xml 85
+      - name: Guardar o relatório de cobertura
+        if: success() || failure()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: cobertura-clover
+          path: build/clover.xml
+          retention-days: 14
+          if-no-files-found: ignore
 
   docker:
     name: Build da imagem Docker
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: Construir imagem
         run: docker build -t sistema-chamados .
       - name: Subir com PostgreSQL e testar /health, /login e a compressão
@@ -96,8 +104,17 @@ jobs:
           for i in $(seq 1 30); do docker exec db pg_isready -U postgres && break; sleep 1; done
           docker run -d --name app --network rede -p 8080:10000 \
             -e DATABASE_URL=postgres://postgres:postgres@db:5432/chamados -e DEMO_MODE=true sistema-chamados
-          for i in $(seq 1 30); do curl -fs http://127.0.0.1:8080/health && break; sleep 2; done
+          # Espera o HEALTHCHECK da própria imagem dar "healthy": se ele quebrar, este passo falha.
+          for i in $(seq 1 45); do
+            status=$(docker inspect -f '{{.State.Health.Status}}' app)
+            [ "$status" = "healthy" ] && break
+            [ "$status" = "unhealthy" ] && { echo "HEALTHCHECK da imagem falhou"; exit 1; }
+            sleep 2
+          done
+          test "$(docker inspect -f '{{.State.Health.Status}}' app)" = "healthy"
           curl -fs http://127.0.0.1:8080/health
+          # O favicon.ico responde no Apache (301 para o SVG), sem passar pelo PHP.
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/favicon.ico)" = "301"
           curl -fs http://127.0.0.1:8080/login | grep -q "Entrar"
           # Página comprimida pelo PHP, com tamanho exato (o navegador não espera as tarefas de fundo).
           curl -fsS -o /dev/null -D headers.txt -H 'Accept-Encoding: gzip' http://127.0.0.1:8080/login

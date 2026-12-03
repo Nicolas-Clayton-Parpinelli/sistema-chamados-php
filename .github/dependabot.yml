@@ -1,0 +1,24 @@
+# Atualizações automáticas: um PR por semana para cada ecossistema, que passa pelo CI antes de
+# chegar ao main. As actions ficam fixadas por SHA no CI; o Dependabot troca o SHA e o comentário.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ['*']
+
+  - package-ecosystem: composer
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      ferramentas-de-desenvolvimento:
+        dependency-type: development
+
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly

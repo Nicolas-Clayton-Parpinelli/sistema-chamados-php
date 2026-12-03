@@ -1,7 +1,8 @@
 # Ambiente local completo: `docker compose up --build` e acesse http://localhost:8080
 services:
   db:
-    image: postgres:16-alpine
+    # Mesma versão do Supabase (produção) e do CI.
+    image: postgres:17-alpine
     environment:
       POSTGRES_DB: chamados
       POSTGRES_USER: chamados

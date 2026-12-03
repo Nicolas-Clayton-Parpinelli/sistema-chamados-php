@@ -17,6 +17,10 @@ services:
         value: "true"
       - key: TRUST_PROXY
         value: "true"
+      # Obrigatório no Render: o X-Forwarded-For chega com o IP da Cloudflare antes do proxy
+      # interno. O CF-Connecting-IP é sempre reescrito pela borda com o IP real do cliente.
+      - key: CLIENT_IP_HEADER
+        value: CF-Connecting-IP
       # Conexão do Supabase (session pooler). Valor secreto: preenchido no painel, nunca no repositório.
       - key: DATABASE_URL
         sync: false
