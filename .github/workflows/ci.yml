@@ -1,8 +1,9 @@
 name: CI
 
+# Roda em qualquer branch: uma mudança é conferida antes de chegar ao main (que o Render publica).
 on:
   push:
-    branches: [main]
+    branches: ['**']
   pull_request:
 
 # O workflow só lê o repositório: nenhum passo precisa de escrita.
