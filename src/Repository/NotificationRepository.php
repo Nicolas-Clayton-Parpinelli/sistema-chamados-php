@@ -81,8 +81,17 @@ final class NotificationRepository
         );
     }
 
-    public function deleteReadOlderThan(string $threshold): int
+    /**
+     * Apaga até $limit notificações vencidas: lidas antes de $readBefore, ou qualquer uma (mesmo não
+     * lida) antes de $anyBefore. Em lotes, para a limpeza nunca virar um DELETE gigante.
+     */
+    public function deleteExpired(string $readBefore, string $anyBefore, int $limit): int
     {
-        return $this->db->execute('DELETE FROM notifications WHERE read_at IS NOT NULL AND created_at < ?', [$threshold]);
+        return $this->db->execute(
+            'DELETE FROM notifications WHERE id IN (
+                SELECT id FROM notifications WHERE (read_at IS NOT NULL AND created_at < ?) OR created_at < ? LIMIT ?
+            )',
+            [$readBefore, $anyBefore, $limit],
+        );
     }
 }

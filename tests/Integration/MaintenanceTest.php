@@ -141,16 +141,19 @@ final class MaintenanceTest extends IntegrationTestCase
         $now = $this->clock->now();
         $old = $this->clock->sql($now->modify('-' . (Limits::READ_NOTIFICATIONS_RETENTION_DAYS + 1) . ' days'));
         $recent = $this->clock->sql($now->modify('-' . (Limits::READ_NOTIFICATIONS_RETENTION_DAYS - 1) . ' days'));
+        $forgotten = $this->clock->sql($now->modify('-' . (Limits::NOTIFICATIONS_RETENTION_DAYS + 1) . ' days'));
         $this->db->execute(
             "INSERT INTO notifications (user_id, type, message, read_at, created_at) VALUES
-             (?, 'ticket.commented', 'antiga e lida', ?, ?), (?, 'ticket.commented', 'antiga não lida', NULL, ?), (?, 'ticket.commented', 'recente', ?, ?)",
-            [$user->id, $old, $old, $user->id, $old, $user->id, $recent, $recent],
+             (?, 'ticket.commented', 'antiga e lida', ?, ?), (?, 'ticket.commented', 'antiga não lida', NULL, ?),
+             (?, 'ticket.commented', 'recente', ?, ?), (?, 'ticket.commented', 'esquecida há mais de um ano', NULL, ?)",
+            [$user->id, $old, $old, $user->id, $old, $user->id, $recent, $recent, $user->id, $forgotten],
         );
 
         $this->service(MaintenanceService::class)->run();
 
-        // Some só a antiga já lida; a não lida (mesmo velha) e a recente ficam.
+        // Some a antiga já lida e a não lida esquecida há mais de um ano; ficam a recente e a não lida de meses.
         $left = array_column($this->db->fetchAll('SELECT message FROM notifications WHERE user_id = ? ORDER BY message', [$user->id]), 'message');
         self::assertSame(['antiga não lida', 'recente'], $left);
+
     }
 }

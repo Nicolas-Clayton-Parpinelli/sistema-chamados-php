@@ -35,6 +35,8 @@ final class MaintenanceService
     public const INTERVAL_MINUTES = 5;
     private const KEY = 'maintenance.last_run';
     private const AUTO_CLOSE_BATCH = 25;
+    /** Limpeza em lotes: um período sem rodar não vira um DELETE enorme preso no statement_timeout. */
+    private const CLEANUP_BATCH = 5000;
 
     public function __construct(
         private readonly Database $db,
@@ -75,8 +77,12 @@ final class MaintenanceService
             'escalated' => $this->escalateUnclaimed(),
             'overdue' => $this->notifyOverdue(),
             'auto_closed' => $this->autoCloseResolved(),
-            'cleaned' => $this->notifications->deleteReadOlderThan($this->clock->sql($now->modify('-' . Limits::READ_NOTIFICATIONS_RETENTION_DAYS . ' days')))
-                + $this->auditLogs->deleteOlderThan($this->clock->sql($now->modify('-' . Limits::AUDIT_RETENTION_DAYS . ' days')))
+            'cleaned' => $this->notifications->deleteExpired(
+                $this->clock->sql($now->modify('-' . Limits::READ_NOTIFICATIONS_RETENTION_DAYS . ' days')),
+                $this->clock->sql($now->modify('-' . Limits::NOTIFICATIONS_RETENTION_DAYS . ' days')),
+                self::CLEANUP_BATCH,
+            )
+                + $this->auditLogs->deleteOlderThan($this->clock->sql($now->modify('-' . Limits::AUDIT_RETENTION_DAYS . ' days')), self::CLEANUP_BATCH)
                 + $this->throttle->purgeExpired()
                 + $this->sessions->gc(0),
         ];

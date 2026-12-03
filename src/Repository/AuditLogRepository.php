@@ -84,8 +84,12 @@ final class AuditLogRepository
         return $this->db->fetchInt("SELECT COUNT(*) FROM (SELECT 1 FROM audit_logs {$filter} LIMIT ?) AS found", $params);
     }
 
-    public function deleteOlderThan(string $threshold): int
+    /** Apaga até $limit registros anteriores a $threshold (em lotes, como as notificações). */
+    public function deleteOlderThan(string $threshold, int $limit): int
     {
-        return $this->db->execute('DELETE FROM audit_logs WHERE created_at < ?', [$threshold]);
+        return $this->db->execute(
+            'DELETE FROM audit_logs WHERE id IN (SELECT id FROM audit_logs WHERE created_at < ? ORDER BY created_at LIMIT ?)',
+            [$threshold, $limit],
+        );
     }
 }

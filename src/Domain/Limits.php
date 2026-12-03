@@ -42,5 +42,7 @@ final class Limits
     public const MAX_TECHNICIANS_PER_WORK_ORDER = 5;
     /** Retenção: notificações lidas e registros de auditoria. */
     public const READ_NOTIFICATIONS_RETENTION_DAYS = 90;
+    /** Notificação esquecida sem ler também some, depois de um ano. */
+    public const NOTIFICATIONS_RETENTION_DAYS = 365;
     public const AUDIT_RETENTION_DAYS = 365;
 }
