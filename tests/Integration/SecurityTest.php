@@ -151,6 +151,19 @@ final class SecurityTest extends IntegrationTestCase
         self::assertTrue($auth->attempt(DemoSeeder::ACCOUNTS['admin'], 'Senha123', '192.168.0.1')->success, 'conta pública da demonstração nunca é trancada por terceiros');
         self::assertSame($demoId, $auth->user()?->id);
         self::assertFalse($auth->attempt($regular->email, 'Senha123', '192.168.0.2')->success, 'conta comum fica protegida contra força bruta distribuída');
+
+        // O administrador vê o bloqueio na lista e libera depois de falar com a pessoa.
+        $admin = $this->user(Role::Admin);
+        $userService = $this->service(UserService::class);
+        self::assertSame([$regular->id], $userService->lockedLogins([$regular, $admin]));
+        $userService->unlockLogin($admin, $regular->id);
+        self::assertSame(1, $this->countRows('audit_logs', "action = 'user.login_unlocked' AND user_id = ?", [$admin->id]));
+        self::assertSame([], $userService->lockedLogins([$regular]));
+        self::assertTrue($auth->attempt($regular->email, 'Senha123', '192.168.0.2')->success, 'liberado, o dono entra');
+
+        $this->expectException(\App\Exception\BusinessRuleException::class);
+        $this->expectExceptionMessage('não está bloqueado');
+        $userService->unlockLogin($admin, $regular->id);
     }
 
     public function testDemoCompaniesAndAccountsCannotBeDisabled(): void

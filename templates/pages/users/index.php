@@ -5,6 +5,7 @@
 /** @var array{search: string, role: App\Domain\Role|null, status: App\Domain\ActivityFilter|null} $filters */
 /** @var array<string, mixed> $query */
 /** @var list<int> $protectedIds contas da demonstração, que não podem ser desativadas */
+/** @var list<int> $lockedIds com o login bloqueado agora por tentativas erradas */
 use App\Domain\Role;
 
 $view->share('title', 'Usuários');
@@ -66,9 +67,18 @@ $me = $view->user;
                             <td><span class="badge badge--plain badge--<?= $role->isStaff() ? 'primary' : ($role === Role::Technician ? 'violet' : 'neutral') ?>"><?= e($role->label()) ?></span></td>
                             <td class="hide-sm"><?= $row->companyName !== null ? e($row->companyName) : '<span class="muted">Equipe interna</span>' ?></td>
                             <td class="hide-sm nowrap"><?= $lastLogin !== null ? e(relative_time($lastLogin, $view->now())) : '<span class="muted">Nunca</span>' ?></td>
-                            <td><span class="badge badge--<?= $active ? 'success' : 'neutral' ?>"><?= $active ? 'Ativo' : 'Inativo' ?></span></td>
+                            <td>
+                                <span class="badge badge--<?= $active ? 'success' : 'neutral' ?>"><?= $active ? 'Ativo' : 'Inativo' ?></span>
+                                <?php if (in_array($row->id, $lockedIds, true)): ?><span class="badge badge--danger"><?= icon('lock') ?> Login bloqueado</span><?php endif; ?>
+                            </td>
                             <td class="num nowrap">
                                 <a class="btn btn--sm btn--ghost" href="/users/<?= e($row->id) ?>/edit"><?= icon('edit') ?> Editar</a>
+                                <?php if (in_array($row->id, $lockedIds, true)): ?>
+                                    <form class="inline-form" method="post" action="/users/<?= e($row->id) ?>/unlock" data-confirm="Liberar o login desta pessoa? Confirme antes com ela que as tentativas não eram dela.">
+                                        <?= $view->csrfField() ?>
+                                        <button class="btn btn--sm" type="submit"><?= icon('lock') ?> Desbloquear</button>
+                                    </form>
+                                <?php endif; ?>
                                 <?php if (in_array($row->id, $protectedIds, true)): ?>
                                     <span class="table__note"><?= icon('lock') ?> Conta fixa da demonstração</span>
                                 <?php elseif ($row->id !== $me?->id): ?>

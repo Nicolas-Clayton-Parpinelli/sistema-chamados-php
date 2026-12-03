@@ -18,6 +18,7 @@ enum AuditAction: string
     case UserDeactivated = 'user.deactivated';
     case PasswordReset = 'user.password_reset';
     case PasswordChanged = 'user.password_changed';
+    case LoginUnlocked = 'user.login_unlocked';
     case CompanyCreated = 'company.created';
     case CompanyUpdated = 'company.updated';
     case CompanyActivated = 'company.activated';
@@ -38,6 +39,7 @@ enum AuditAction: string
             self::UserDeactivated => 'Usuário desativado',
             self::PasswordReset => 'Senha redefinida',
             self::PasswordChanged => 'Senha alterada',
+            self::LoginUnlocked => 'Login desbloqueado',
             self::CompanyCreated => 'Empresa criada',
             self::CompanyUpdated => 'Empresa alterada',
             self::CompanyActivated => 'Empresa reativada',

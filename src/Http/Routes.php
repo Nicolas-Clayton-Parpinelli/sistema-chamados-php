@@ -85,6 +85,7 @@ final class Routes
         $r->get('/users/{id}/edit', [UserController::class, 'edit'], roles: $admin);
         $r->post('/users/{id}', [UserController::class, 'update'], roles: $admin);
         $r->post('/users/{id}/toggle', [UserController::class, 'toggle'], roles: $admin);
+        $r->post('/users/{id}/unlock', [UserController::class, 'unlock'], roles: $admin);
 
         $r->get('/companies', [CompanyController::class, 'index'], roles: $admin);
         $r->get('/companies/new', [CompanyController::class, 'create'], roles: $admin);

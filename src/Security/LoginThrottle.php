@@ -16,6 +16,10 @@ use DateTimeImmutable;
  * - 50 por e-mail vindas de qualquer IP (força bruta distribuída). Este último não vale para as
  *   contas públicas da demonstração, para ninguém conseguir trancá-las para os outros visitantes.
  * O e-mail nunca é guardado em texto: as chaves usam SHA-256.
+ *
+ * O bloqueio por e-mail tranca a conta mesmo para o dono (é o que segura o ataque distribuído).
+ * Por isso a tela de usuários mostra quem está com o login bloqueado e o administrador pode
+ * liberar na hora (unlockEmail), depois de falar com a pessoa.
  */
 final class LoginThrottle
 {
@@ -118,6 +122,35 @@ final class LoginThrottle
         $this->db->execute('DELETE FROM login_throttle WHERE throttle_key = ?', ['pair:' . hash('sha256', self::normalize($email) . '|' . $ip)]);
     }
 
+    /**
+     * Quais destes e-mails estão com o login bloqueado pela tentativa distribuída (chave por e-mail).
+     *
+     * @param list<string> $emails
+     * @return list<string> os bloqueados, como vieram
+     */
+    public function lockedEmails(array $emails): array
+    {
+        if ($emails === []) {
+            return [];
+        }
+        $byKey = [];
+        foreach ($emails as $email) {
+            $byKey[self::emailKey($email)] = $email;
+        }
+        $rows = $this->db->fetchAll(
+            'SELECT throttle_key FROM login_throttle WHERE throttle_key = ANY (?::text[]) AND locked_until > ?',
+            ['{' . implode(',', array_keys($byKey)) . '}', $this->clock->sql()],
+        );
+
+        return array_values(array_map(static fn (array $r): string => $byKey[(string) $r['throttle_key']], $rows));
+    }
+
+    /** Libera o bloqueio por e-mail (o administrador desbloqueia a conta pela tela de usuários). */
+    public function unlockEmail(string $email): bool
+    {
+        return $this->db->execute('DELETE FROM login_throttle WHERE throttle_key = ?', [self::emailKey($email)]) > 0;
+    }
+
     public function purgeExpired(): int
     {
         return $this->db->execute(
@@ -138,10 +171,15 @@ final class LoginThrottle
             'ip:' . hash('sha256', IpRange::network($ip)) => self::MAX_PER_IP,
         ];
         if (!$this->demo->protectsEmail($email)) {
-            $keys['email:' . hash('sha256', $email)] = self::MAX_PER_EMAIL;
+            $keys[self::emailKey($email)] = self::MAX_PER_EMAIL;
         }
 
         return $keys;
+    }
+
+    private static function emailKey(string $email): string
+    {
+        return 'email:' . hash('sha256', self::normalize($email));
     }
 
     private static function accountKey(string $action, int $userId): string

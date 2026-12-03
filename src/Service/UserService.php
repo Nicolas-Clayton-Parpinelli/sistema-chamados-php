@@ -163,6 +163,36 @@ final class UserService
     }
 
     /**
+     * Libera o login de alguém trancado por tentativas vindas de vários lugares. Fica registrado
+     * na auditoria quem liberou.
+     */
+    public function unlockLogin(User $actor, int $id): void
+    {
+        $this->authorize($actor);
+        $target = $this->users->find($id) ?? throw new NotFoundException('Usuário não encontrado.');
+        if (!$this->throttle->unlockEmail($target->email)) {
+            throw new BusinessRuleException('O login desta pessoa não está bloqueado.');
+        }
+        $this->audit->log($actor->id, AuditAction::LoginUnlocked, "Usuário #{$target->id} ({$target->email})");
+    }
+
+    /**
+     * Ids dos usuários da lista que estão com o login bloqueado agora.
+     *
+     * @param list<User> $users
+     * @return list<int>
+     */
+    public function lockedLogins(array $users): array
+    {
+        $locked = $this->throttle->lockedEmails(array_map(static fn (User $u): string => $u->email, $users));
+
+        return array_values(array_map(
+            static fn (User $u): int => $u->id,
+            array_filter($users, static fn (User $u): bool => in_array($u->email, $locked, true)),
+        ));
+    }
+
+    /**
      * @param array<string, mixed> $input
      */
     public function updateProfile(User $actor, array $input): void

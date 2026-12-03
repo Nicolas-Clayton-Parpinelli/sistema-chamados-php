@@ -51,6 +51,7 @@ final class UserController extends Controller
 
         return $this->render('pages/users/index', [
             'users' => $users,
+            'lockedIds' => $this->service->lockedLogins($users),
             'protectedIds' => array_map(static fn (User $u): int => $u->id, array_values(array_filter($users, $this->service->isProtected(...)))),
             'paginator' => $paginator,
             'filters' => $filters,
@@ -96,6 +97,13 @@ final class UserController extends Controller
         $this->service->setActive($this->user(), $request->paramInt('id'), $activate);
 
         return $this->redirect('/users', $activate ? 'Usuário reativado.' : 'Usuário desativado. Ele não consegue mais entrar no sistema.');
+    }
+
+    public function unlock(Request $request): Response
+    {
+        $this->service->unlockLogin($this->user(), $request->paramInt('id'));
+
+        return $this->redirect('/users', 'Login desbloqueado. A pessoa já pode entrar de novo.');
     }
 
     private function authorizeAdmin(): void

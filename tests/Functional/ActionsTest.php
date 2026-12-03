@@ -315,6 +315,20 @@ final class ActionsTest extends IntegrationTestCase
         self::assertFalse((bool) $this->column('SELECT is_active FROM users WHERE id = ?', $id));
     }
 
+    public function testAdminSeesALockedLoginAndUnlocksIt(): void
+    {
+        $locked = $this->user(Role::Attendant);
+        $throttle = $this->service(\App\Security\LoginThrottle::class);
+        for ($i = 0; $i < \App\Security\LoginThrottle::MAX_PER_EMAIL; $i++) {
+            $throttle->hit($locked->email, "172.20.0.{$i}");
+        }
+        $this->actAs($this->user(Role::Admin));
+
+        self::assertStringContainsString('Login bloqueado', $this->get('/users')->body);
+        $this->assertDone($this->post("/users/{$locked->id}/unlock"), '/users');
+        self::assertStringNotContainsString('Login bloqueado', $this->get('/users')->body);
+    }
+
     public function testAdminCreatesEditsAndDeactivatesACompany(): void
     {
         $admin = $this->user(Role::Admin);
