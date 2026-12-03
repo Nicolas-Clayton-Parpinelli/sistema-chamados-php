@@ -38,13 +38,50 @@ final class MigrationUpgradeTest extends TestCase
         $this->admin->pdo()->exec("DROP DATABASE IF EXISTS {$this->name} WITH (FORCE)");
     }
 
-    private function upgradeDatabase(): Database
+    private function upgradeUrl(): string
     {
         $url = (string) getenv('TEST_DATABASE_URL');
         $parts = parse_url($url);
         $path = is_array($parts) && isset($parts['path']) ? $parts['path'] : '';
 
-        return Database::fromUrl(str_replace($path, '/' . $this->name, $url));
+        return str_replace($path, '/' . $this->name, $url);
+    }
+
+    private function upgradeDatabase(): Database
+    {
+        return Database::fromUrl($this->upgradeUrl());
+    }
+
+    public function testTwoInstancesBootingTogetherApplyEachMigrationOnce(): void
+    {
+        // Duas instâncias subindo ao mesmo tempo (deploy com réplica nova): dois processos de verdade.
+        $env = ['PATH' => (string) getenv('PATH'), 'APP_ENV' => 'production', 'DEMO_MODE' => 'false', 'DATABASE_URL' => $this->upgradeUrl()];
+        $processes = [];
+        for ($i = 0; $i < 2; $i++) {
+            $process = proc_open([PHP_BINARY, __DIR__ . '/../../bin/console', 'migrate'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, $env);
+            self::assertNotFalse($process);
+            $processes[] = [$process, $pipes];
+        }
+        $outputs = [];
+        foreach ($processes as [$process, $pipes]) {
+            $outputs[] = trim((string) stream_get_contents($pipes[1]));
+            stream_get_contents($pipes[2]);
+            fclose($pipes[1]);
+            fclose($pipes[2]);
+            self::assertSame(0, proc_close($process));
+        }
+
+        // Um aplicou tudo; o outro esperou a trava e não achou nada pendente.
+        sort($outputs);
+        self::assertSame('Nada a migrar.', $outputs[1]);
+        self::assertStringStartsWith('Aplicadas: 001_initial_schema', $outputs[0]);
+        $db = $this->upgradeDatabase();
+        self::assertSame(
+            (int) $db->fetchValue('SELECT count(DISTINCT version) FROM schema_migrations'),
+            (int) $db->fetchValue('SELECT count(*) FROM schema_migrations'),
+        );
+        self::assertCount(count(glob(__DIR__ . '/../../database/migrations/*.sql') ?: []), $db->fetchAll('SELECT version FROM schema_migrations'));
+        unset($db);
     }
 
     /**
@@ -87,8 +124,9 @@ final class MigrationUpgradeTest extends TestCase
             SELECT setval('companies_id_seq', 1), setval('users_id_seq', 3), setval('tickets_id_seq', 2), setval('work_orders_id_seq', 1);
             SQL);
 
-        $this->copyMigrations(['004_hardening', '005_integrity_and_history', '006_team_index_and_owners']);
-        self::assertSame(['004_hardening', '005_integrity_and_history', '006_team_index_and_owners'], (new Migrator($db, $this->dir))->migrate());
+        $newer = ['004_hardening', '005_integrity_and_history', '006_team_index_and_owners', '007_remaining_invariants'];
+        $this->copyMigrations($newer);
+        self::assertSame($newer, (new Migrator($db, $this->dir))->migrate());
 
         self::assertSame(
             ['ticket.created', 'ticket.reopened', 'work_order.created'],

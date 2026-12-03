@@ -153,6 +153,48 @@ final class SchemaRulesTest extends IntegrationTestCase
         }
     }
 
+    public function testOpenTicketHasNoOwner(): void
+    {
+        $other = $this->service(TicketService::class)->open($this->user(Role::Client), $this->ticketInput());
+
+        $e = $this->refused('UPDATE tickets SET assigned_to = ?, assumed_at = now() WHERE id = ?', [$this->case['attendant'], $other]);
+
+        self::assertSame(ConflictError::CHECK_VIOLATION, (string) $e->getCode());
+        self::assertStringContainsString('tickets_open_has_no_owner', $e->getMessage());
+    }
+
+    public function testWorkOrderInProgressKeepsSomeoneOnTheTeam(): void
+    {
+        // Conferido no fim da transação: tirar o último técnico só passa se a OS voltar para a fila junto.
+        $e = $this->refused(
+            "UPDATE work_order_technicians SET status = 'left', left_at = now(), leave_reason = 'teste' WHERE work_order_id = ?",
+            [$this->case['workOrder']],
+        );
+        self::assertSame(ConflictError::CHECK_VIOLATION, (string) $e->getCode());
+        self::assertStringStartsWith('Uma OS em andamento precisa ter pelo menos um técnico', (string) ConflictError::toBusinessRule($e)?->getMessage());
+
+        $this->db->transaction(function (): void {
+            $this->db->execute("UPDATE work_order_technicians SET status = 'left', left_at = now(), leave_reason = 'teste' WHERE work_order_id = ?", [$this->case['workOrder']]);
+            $this->db->execute("UPDATE work_orders SET status = 'available', accepted_at = NULL, available_since = now() WHERE id = ?", [$this->case['workOrder']]);
+        });
+        self::assertSame('available', $this->db->fetchValue('SELECT status FROM work_orders WHERE id = ?', [$this->case['workOrder']]));
+    }
+
+    public function testClientWithActiveTicketsDoesNotChangeCompany(): void
+    {
+        $otherCompany = $this->company('Outra Empresa', $this->cnpj(78));
+
+        $e = $this->refused('UPDATE users SET company_id = ? WHERE id = ?', [$otherCompany, $this->case['client']]);
+        self::assertSame(ConflictError::CHECK_VIOLATION, (string) $e->getCode());
+        self::assertStringStartsWith('Este cliente tem chamados em andamento na empresa atual', (string) ConflictError::toBusinessRule($e)?->getMessage());
+
+        // Com os chamados encerrados, pode (os antigos continuam com a empresa de antes).
+        $this->db->execute("UPDATE tickets SET status = 'cancelled', cancelled_at = now(), cancel_reason = 'teste' WHERE id = ?", [$this->case['ticket']]);
+        $this->db->execute("UPDATE work_orders SET status = 'cancelled', cancelled_at = now(), cancel_reason = 'teste' WHERE id = ?", [$this->case['workOrder']]);
+        $this->db->execute('UPDATE users SET company_id = ? WHERE id = ?', [$otherCompany, $this->case['client']]);
+        self::assertSame($otherCompany, $this->db->fetchInt('SELECT company_id FROM users WHERE id = ?', [$this->case['client']]));
+    }
+
     public function testOtherDatabaseErrorsAreNotTranslated(): void
     {
         $e = $this->refused('SELECT * FROM tabela_que_nao_existe');
