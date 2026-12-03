@@ -115,7 +115,9 @@ final class Session
 
     /**
      * Grava a sessão e libera a linha. Sessão sem nada útil (visitante anônimo que só abriu uma
-     * página, sem formulário nem aviso) é descartada: robô nenhum enche a tabela de sessões.
+     * página, sem formulário nem aviso) é descartada. O destino depois do login vai na URL
+     * (?next=), então abrir páginas protegidas sem login também não grava nada; só a tela de
+     * login, que precisa do token do formulário, cria sessão para quem não entrou.
      */
     public function close(): void
     {
@@ -130,7 +132,8 @@ final class Session
         session_write_close();
     }
 
-    private function isDisposable(): bool
+    /** Sessão sem nada que valha gravar (só avisos vazios): close() a descarta em vez de gravar. */
+    public function isDisposable(): bool
     {
         $meaningful = array_diff_key($this->data, ['_flash.old' => true, '_flash.new' => true]);
 

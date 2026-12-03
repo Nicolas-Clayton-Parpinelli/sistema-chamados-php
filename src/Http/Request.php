@@ -13,6 +13,8 @@ use App\Support\UploadedFile;
  */
 final class Request
 {
+    public const NEXT_MAX = 512;
+
     /** @var array<string, string> */
     private array $routeParams = [];
 
@@ -193,6 +195,21 @@ final class Request
     }
 
     /** URL atual com a query string (para voltar depois do login). */
+    /**
+     * Caminho interno seguro para voltar depois do login: começa com uma barra só, sem esquema nem
+     * host ("//site", "/\\site"), sem caracteres de controle e com no máximo NEXT_MAX caracteres.
+     * Qualquer outra coisa vira "/".
+     */
+    public static function safeNext(mixed $path): string
+    {
+        if (!is_string($path) || $path === '' || strlen($path) > self::NEXT_MAX || $path[0] !== '/'
+            || str_starts_with($path, '//') || str_starts_with($path, '/\\') || preg_match('/[\x00-\x1f\x7f]/', $path) === 1) {
+            return '/';
+        }
+
+        return $path;
+    }
+
     public function fullPath(): string
     {
         $query = http_build_query($this->query);

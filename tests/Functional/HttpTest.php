@@ -63,13 +63,35 @@ final class HttpTest extends IntegrationTestCase
         self::assertSame('no-store, private', $response->header('Cache-Control'));
     }
 
-    public function testGuestsAreRedirectedToLogin(): void
+    public function testGuestsAreRedirectedToLoginAndComeBackAfterIt(): void
     {
-        $response = $this->request('GET', '/tickets');
+        $response = $this->request('GET', '/tickets?status=all');
 
         self::assertSame(303, $response->status);
-        self::assertSame('/login', $response->header('Location'));
-        self::assertSame('/tickets', $this->service(Session::class)->get('auth.intended'));
+        self::assertSame('/login?next=' . rawurlencode('/tickets?status=all'), $response->header('Location'));
+
+        $user = $this->user(Role::Attendant);
+        $this->request('GET', '/login?next=' . rawurlencode('/tickets?status=all'));
+        $login = $this->post('/login', ['email' => $user->email, 'password' => 'Senha123', 'next' => '/tickets?status=all']);
+        self::assertSame('/tickets?status=all', $login->header('Location'));
+    }
+
+    public function testNextNeverLeavesTheSite(): void
+    {
+        $user = $this->user(Role::Attendant);
+        $this->request('GET', '/login');
+        $login = $this->post('/login', ['email' => $user->email, 'password' => 'Senha123', 'next' => '//evil.example/x']);
+
+        self::assertSame('/', $login->header('Location'));
+    }
+
+    public function testAnonymousVisitsToProtectedPagesDoNotCreateSessions(): void
+    {
+        foreach (['/', '/tickets/1', '/tickets?q=' . str_repeat('x', 7000), '/work-orders', '/nao-existe'] as $path) {
+            $this->request('GET', $path);
+            // Nada útil na sessão = nada gravado no banco (robô abrindo páginas não enche a tabela).
+            self::assertTrue($this->service(Session::class)->isDisposable(), $path);
+        }
     }
 
     public function testPostWithoutCsrfTokenIsRejected(): void

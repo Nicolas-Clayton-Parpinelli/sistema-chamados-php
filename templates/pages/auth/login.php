@@ -1,4 +1,5 @@
 <?php
+/** @var string $next caminho para voltar depois do login */
 /** @var App\View\View $view */
 /** @var list<array{role: string, email: string, hint: string}> $demoAccounts */
 /** @var string|null $demoPassword */
@@ -29,6 +30,7 @@ $view->share('title', 'Entrar');
 
             <form class="form" method="post" action="/login" data-login-form>
                 <?= $view->csrfField() ?>
+                <?php if ($next !== '/'): ?><input type="hidden" name="next" value="<?= e($next) ?>"><?php endif; ?>
                 <div class="field">
                     <label for="email">E-mail</label>
                     <input class="input" id="email" name="email" type="email" autocomplete="username" required value="<?= e($view->old('email')) ?>" autofocus>

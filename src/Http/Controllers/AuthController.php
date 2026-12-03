@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers;
 
 use App\Database\DemoSeeder;
+use App\Domain\Role;
 use App\Http\Request;
 use App\Http\Response;
 use App\Security\Auth;
@@ -34,16 +35,17 @@ final class AuthController extends Controller
         $demoAccounts = [];
         if ($this->demo->isEnabled()) {
             $demoAccounts = [
-                ['role' => 'Administrador', 'email' => DemoSeeder::ACCOUNTS['admin'], 'hint' => 'Relatórios, usuários e empresas'],
-                ['role' => 'Atendente', 'email' => DemoSeeder::ACCOUNTS['attendant'], 'hint' => 'Triagem e criação de OS'],
-                ['role' => 'Técnico', 'email' => DemoSeeder::ACCOUNTS['technician'], 'hint' => 'Aceitar e concluir OS'],
-                ['role' => 'Cliente', 'email' => DemoSeeder::ACCOUNTS['client'], 'hint' => 'Abrir e acompanhar chamados'],
+                ['role' => Role::Admin->label(), 'email' => DemoSeeder::ACCOUNTS['admin'], 'hint' => 'Relatórios, usuários e empresas'],
+                ['role' => Role::Attendant->label(), 'email' => DemoSeeder::ACCOUNTS['attendant'], 'hint' => 'Triagem e criação de OS'],
+                ['role' => Role::Technician->label(), 'email' => DemoSeeder::ACCOUNTS['technician'], 'hint' => 'Aceitar e concluir OS'],
+                ['role' => Role::Client->label(), 'email' => DemoSeeder::ACCOUNTS['client'], 'hint' => 'Abrir e acompanhar chamados'],
             ];
         }
 
         return Response::html($this->view->render('pages/auth/login', [
             'demoAccounts' => $demoAccounts,
             'demoPassword' => $this->demo->isEnabled() ? DemoSeeder::PASSWORD : null,
+            'next' => Request::safeNext($request->query('next')),
         ], 'layouts/guest'));
     }
 
@@ -51,11 +53,13 @@ final class AuthController extends Controller
     {
         $email = trim($request->input('email'));
         $password = $request->input('password');
+        $next = Request::safeNext($request->input('next'));
+        $back = $next === '/' ? '/login' : '/login?next=' . rawurlencode($next);
         if ($email === '' || $password === '') {
             $this->session->flash('error', 'Informe e-mail e senha.');
             $this->session->flash('old', ['email' => $email]);
 
-            return Response::redirect('/login');
+            return Response::redirect($back);
         }
 
         $result = $this->auth->attempt($email, $password, $request->ip);
@@ -63,13 +67,12 @@ final class AuthController extends Controller
             $this->session->flash('error', $result->message);
             $this->session->flash('old', ['email' => $email]);
 
-            return Response::redirect('/login');
+            return Response::redirect($back);
         }
 
         $this->csrf->rotate();
-        $intended = $this->session->pull('auth.intended', '/');
 
-        return Response::redirect(is_string($intended) ? $intended : '/');
+        return Response::redirect($next);
     }
 
     public function logout(Request $request): Response

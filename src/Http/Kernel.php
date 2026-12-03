@@ -112,11 +112,11 @@ final class Kernel
             if ($request->wantsJson()) {
                 return Response::json(['error' => 'Não autenticado.'], 401);
             }
-            if ($request->method === 'GET') {
-                $session->set('auth.intended', $request->fullPath());
-            }
+            // O destino vai na URL do login (?next=), não na sessão: um visitante anônimo que só abriu
+            // uma página protegida não grava nada no banco.
+            $next = $request->method === 'GET' ? Request::safeNext($request->fullPath()) : '/';
 
-            return Response::redirect('/login');
+            return Response::redirect($next === '/' ? '/login' : '/login?next=' . rawurlencode($next));
         }
         if ($user !== null && !$route->allows($user->role)) {
             throw new AuthorizationException('Esta área não está disponível para o seu perfil.');
