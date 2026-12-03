@@ -91,6 +91,10 @@ final class Response
     {
         $headers = $this->headers;
         $compressible = preg_match('#^(text/html|application/json)#', (string) $this->header('Content-Type')) === 1;
+        if ($compressible && $this->header('Vary') === null) {
+            // A mesma URL pode sair comprimida ou não: um cache no caminho precisa separar as duas.
+            $headers['Vary'] = 'Accept-Encoding';
+        }
         if (!$acceptsGzip || !$compressible || strlen($this->body) < self::GZIP_MIN_BYTES || $this->header('Content-Encoding') !== null) {
             return [$this->body, $headers + ['Content-Length' => (string) strlen($this->body)]];
         }
@@ -99,7 +103,7 @@ final class Response
             return [$this->body, $headers + ['Content-Length' => (string) strlen($this->body)]];
         }
 
-        return [$compressed, $headers + ['Content-Encoding' => 'gzip', 'Vary' => 'Accept-Encoding', 'Content-Length' => (string) strlen($compressed)]];
+        return [$compressed, $headers + ['Content-Encoding' => 'gzip', 'Content-Length' => (string) strlen($compressed)]];
     }
 
     /**

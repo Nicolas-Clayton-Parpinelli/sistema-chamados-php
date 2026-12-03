@@ -163,6 +163,31 @@ final class Request
         return $this->headers[strtolower($name)] ?? $default;
     }
 
+    /**
+     * O navegador aceita gzip? Lê o Accept-Encoding com os pesos: "gzip;q=0" é recusa explícita,
+     * e o curinga "*" vale para o gzip quando ele não aparece pelo nome.
+     */
+    public function acceptsGzip(): bool
+    {
+        $weights = [];
+        foreach (explode(',', strtolower($this->header('accept-encoding'))) as $part) {
+            $params = array_map('trim', explode(';', $part));
+            $coding = array_shift($params);
+            if ($coding === null || $coding === '') {
+                continue;
+            }
+            $weight = 1.0;
+            foreach ($params as $param) {
+                if (str_starts_with($param, 'q=')) {
+                    $weight = (float) substr($param, 2);
+                }
+            }
+            $weights[$coding] = $weight;
+        }
+
+        return ($weights['gzip'] ?? $weights['x-gzip'] ?? $weights['*'] ?? 0.0) > 0;
+    }
+
     public function isPost(): bool
     {
         return $this->method === 'POST';

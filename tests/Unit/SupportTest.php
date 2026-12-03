@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace Tests\Unit;
 
 use App\Container;
+use App\Http\Request;
 use App\Http\Response;
 use App\Support\Paginator;
 use DateTimeImmutable;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 final class SupportTest extends TestCase
@@ -92,9 +94,33 @@ final class SupportTest extends TestCase
         [$plain, $plainHeaders] = $response->encoded(acceptsGzip: false);
         self::assertSame($html, $plain);
         self::assertArrayNotHasKey('Content-Encoding', $plainHeaders);
+        self::assertSame('Accept-Encoding', $plainHeaders['Vary'] ?? null, 'Sem gzip a resposta também avisa que varia.');
 
         // Downloads e respostas pequenas saem como estão.
         [, $fileHeaders] = (new Response(str_repeat('x', 5000), 200, ['Content-Type' => 'application/pdf']))->encoded(true);
         self::assertArrayNotHasKey('Content-Encoding', $fileHeaders);
+    }
+
+    /**
+     * @return iterable<string, array{string, bool}>
+     */
+    public static function acceptEncodingProvider(): iterable
+    {
+        yield 'gzip simples' => ['gzip, deflate, br', true];
+        yield 'com peso' => ['br;q=1.0, gzip;q=0.8', true];
+        yield 'recusa explícita' => ['gzip;q=0, deflate', false];
+        yield 'recusa com espaços' => ['GZIP ; q=0.0', false];
+        yield 'curinga' => ['*', true];
+        yield 'curinga recusado' => ['br, *;q=0', false];
+        yield 'nome vence o curinga' => ['gzip;q=0, *', false];
+        yield 'ausente' => ['', false];
+        yield 'identity' => ['identity', false];
+    }
+
+    #[DataProvider('acceptEncodingProvider')]
+    public function testAcceptEncodingRespectsWeights(string $header, bool $expected): void
+    {
+        $request = new Request('GET', '/', headers: ['accept-encoding' => $header]);
+        self::assertSame($expected, $request->acceptsGzip());
     }
 }
