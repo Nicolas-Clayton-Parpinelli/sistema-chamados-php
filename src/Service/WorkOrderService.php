@@ -45,6 +45,7 @@ final class WorkOrderService
         private readonly Database $db,
         private readonly WorkOrderRepository $workOrders,
         private readonly TicketRepository $tickets,
+        private readonly TicketAccess $access,
         private readonly UserRepository $users,
         private readonly TicketEventRepository $events,
         private readonly NotificationService $notifier,
@@ -71,11 +72,7 @@ final class WorkOrderService
         $notes = $v->nullable('notes');
 
         return $this->db->transaction(function () use ($actor, $ticketId, $notes): int {
-            $this->tickets->lock($ticketId) ?? throw new NotFoundException('Chamado não encontrado.');
-            $ticket = $this->tickets->find($ticketId);
-            if ($ticket === null || !$this->policy->viewTicket($actor, $ticket)) {
-                throw new NotFoundException('Chamado não encontrado.');
-            }
+            $ticket = $this->access->lockVisible($actor, $ticketId);
             $this->policy->createWorkOrder($actor, $ticket)->authorize();
 
             $deadline = $ticket->priority->deadlineFrom($this->clock->now());

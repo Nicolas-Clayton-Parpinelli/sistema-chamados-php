@@ -13,7 +13,6 @@ use App\Exception\BusinessRuleException;
 use App\Exception\NotFoundException;
 use App\Repository\AttachmentRepository;
 use App\Repository\TicketEventRepository;
-use App\Repository\TicketRepository;
 use App\Security\Policy;
 use App\Support\Clock;
 use App\Support\UploadedFile;
@@ -45,7 +44,7 @@ final class AttachmentService
     public function __construct(
         private readonly Database $db,
         private readonly AttachmentRepository $attachments,
-        private readonly TicketRepository $tickets,
+        private readonly TicketAccess $access,
         private readonly TicketEventRepository $events,
         private readonly Policy $policy,
         private readonly Clock $clock,
@@ -135,12 +134,7 @@ final class AttachmentService
         }
 
         return $this->db->transaction(function () use ($actor, $ticketId, $files): int {
-            $this->tickets->lock($ticketId);
-            $ticket = $this->tickets->find($ticketId);
-            // Quem não pode ver o chamado recebe 404: a resposta não confirma que ele existe.
-            if ($ticket === null || !$this->policy->viewTicket($actor, $ticket)) {
-                throw new NotFoundException('Chamado não encontrado.');
-            }
+            $ticket = $this->access->lockVisible($actor, $ticketId);
             $this->policy->uploadAttachment($actor, $ticket)->authorize();
             $validated = $this->validate($files, $this->attachments->countForTicket($ticketId));
             $this->store($ticket, $actor, $validated);
@@ -155,10 +149,7 @@ final class AttachmentService
     public function download(User $actor, int $attachmentId, string $ifNoneMatch = ''): array
     {
         $attachment = $this->attachments->find($attachmentId) ?? throw new NotFoundException('Anexo não encontrado.');
-        $ticket = $this->tickets->find($attachment->ticketId);
-        if ($ticket === null || !$this->policy->viewTicket($actor, $ticket)) {
-            throw new NotFoundException('Anexo não encontrado.');
-        }
+        $this->access->visible($actor, $attachment->ticketId, 'Anexo não encontrado.');
         // O navegador já tem este conteúdo (mesmo hash): responde 304 sem ler o arquivo do banco.
         // A permissão é conferida antes, a cada revalidação.
         if ($attachment->sha256 !== '' && in_array($attachment->etag(), array_map('trim', explode(',', $ifNoneMatch)), true)) {

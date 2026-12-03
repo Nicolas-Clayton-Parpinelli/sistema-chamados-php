@@ -13,7 +13,6 @@ use App\Http\Routes;
 use App\Repository\AttachmentRepository;
 use App\Repository\MetaRepository;
 use App\Repository\TicketEventRepository;
-use App\Repository\TicketRepository;
 use App\Security\Csrf;
 use App\Security\DatabaseSessionHandler;
 use App\Security\DemoGuard;
@@ -21,6 +20,7 @@ use App\Security\Policy;
 use App\Security\Session;
 use App\Service\AttachmentService;
 use App\Service\DemoService;
+use App\Service\TicketAccess;
 use App\Support\Clock;
 use App\Support\Config;
 use App\Support\SystemClock;
@@ -64,7 +64,7 @@ final class Application
         $c->set(AttachmentService::class, static fn (Container $c): AttachmentService => new AttachmentService(
             $c->get(Database::class),
             $c->get(AttachmentRepository::class),
-            $c->get(TicketRepository::class),
+            $c->get(TicketAccess::class),
             $c->get(TicketEventRepository::class),
             $c->get(Policy::class),
             $c->get(Clock::class),

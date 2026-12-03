@@ -8,7 +8,6 @@ use App\Domain\Role;
 use App\Domain\TicketFilters;
 use App\Domain\TicketStatus;
 use App\Domain\User;
-use App\Exception\NotFoundException;
 use App\Repository\AttachmentRepository;
 use App\Repository\CommentRepository;
 use App\Repository\TicketEventRepository;
@@ -38,6 +37,7 @@ final class TicketQueryService
         private readonly TicketEventRepository $events,
         private readonly UserRepository $users,
         private readonly Policy $policy,
+        private readonly TicketAccess $access,
     ) {
     }
 
@@ -62,10 +62,7 @@ final class TicketQueryService
 
     public function details(User $viewer, int $ticketId): TicketDetails
     {
-        $ticket = $this->tickets->find($ticketId);
-        if ($ticket === null || !$this->policy->viewTicket($viewer, $ticket)) {
-            throw new NotFoundException('Chamado não encontrado.');
-        }
+        $ticket = $this->access->visible($viewer, $ticketId);
         $internal = $this->policy->seeInternalDetails($viewer);
 
         $workOrders = [];

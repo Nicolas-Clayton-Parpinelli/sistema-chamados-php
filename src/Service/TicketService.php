@@ -49,6 +49,7 @@ final class TicketService
         private readonly CommentRepository $comments,
         private readonly TicketEventRepository $events,
         private readonly AttachmentService $attachments,
+        private readonly TicketAccess $access,
         private readonly NotificationService $notifier,
         private readonly Policy $policy,
         private readonly Clock $clock,
@@ -61,12 +62,7 @@ final class TicketService
      */
     public function get(User $viewer, int $id): Ticket
     {
-        $ticket = $this->tickets->find($id);
-        if ($ticket === null || !$this->policy->viewTicket($viewer, $ticket)) {
-            throw new NotFoundException('Chamado não encontrado.');
-        }
-
-        return $ticket;
+        return $this->access->visible($viewer, $id);
     }
 
     /**
@@ -468,9 +464,7 @@ final class TicketService
      */
     private function lockAndGet(User $actor, int $ticketId): Ticket
     {
-        $this->tickets->lock($ticketId) ?? throw new NotFoundException('Chamado não encontrado.');
-
-        return $this->get($actor, $ticketId);
+        return $this->access->lockVisible($actor, $ticketId);
     }
 
     /**
