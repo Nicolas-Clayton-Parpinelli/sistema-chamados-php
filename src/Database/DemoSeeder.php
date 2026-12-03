@@ -157,7 +157,7 @@ final class DemoSeeder
         $this->completeWorkOrder($wo, $t, ['bruno' => 'Fonte queimada substituída por uma nova de 500 W. Computador ligando e testado.'], '2 days', onTime: true);
         $this->event($t, 'paulo', TicketEventType::Reopened, 'Chamado reaberto pelo cliente: o computador voltou a desligar sozinho hoje de manhã.', TicketStatus::Resolved, TicketStatus::Reopened, null, '3 hours');
         $this->comment($t, 'paulo', 'Chamado reaberto: o computador voltou a desligar sozinho hoje de manhã, depois de uns 10 minutos ligado.', false, '3 hours');
-        $this->db->execute("UPDATE tickets SET status = 'reopened', resolution = NULL, resolved_at = NULL, reopen_count = 1, updated_at = ? WHERE id = ?", [$this->ago('3 hours'), $t]);
+        $this->db->execute("UPDATE tickets SET status = 'reopened', resolution = NULL, resolved_at = NULL, assigned_to = NULL, assumed_at = NULL, reopen_count = 1, updated_at = ? WHERE id = ?", [$this->ago('3 hours'), $t]);
         $this->notify(['rafael'], $t, NotificationType::TicketReopened, 'O chamado CH-%05d foi reaberto pelo cliente.', '3 hours');
 
         // 9) Cancelado pelo cliente.
@@ -334,8 +334,16 @@ final class DemoSeeder
      */
     private function completeWorkOrder(int $workOrderId, int $ticketId, array $notesByTechnician, string $ago, bool $onTime): void
     {
+        // O prazo é o da regra (criação + SLA da prioridade) e não é mexido: para o cenário "no prazo"
+        // ou "atrasado" dar certo, quem se ajusta é o horário da conclusão.
+        $deadline = new DateTimeImmutable((string) $this->db->fetchValue('SELECT deadline_at FROM work_orders WHERE id = ?', [$workOrderId]));
+        $accepted = new DateTimeImmutable((string) $this->db->fetchValue('SELECT accepted_at FROM work_orders WHERE id = ?', [$workOrderId]));
         $at = $this->at($ago);
-        $deadline = $onTime ? null : $at->modify('-2 hours');
+        if ($onTime && $at >= $deadline) {
+            $at = max($accepted->modify('+40 minutes'), $deadline->modify('-30 minutes'));
+        } elseif (!$onTime && $at <= $deadline) {
+            $at = min($this->now, $deadline->modify('+2 hours'));
+        }
         $offset = count($notesByTechnician);
         foreach ($notesByTechnician as $technician => $notes) {
             $when = $at->modify('-' . (--$offset * 15) . ' minutes');
@@ -346,15 +354,6 @@ final class DemoSeeder
             $this->event($ticketId, $technician, TicketEventType::TechnicianCompleted, 'Parte concluída: ' . $notes, null, null, $workOrderId, null, $when);
         }
         $this->db->execute("UPDATE work_orders SET status = 'completed', completed_at = ? WHERE id = ?", [$this->clock->sql($at), $workOrderId]);
-        if ($deadline !== null) {
-            $this->db->execute('UPDATE work_orders SET deadline_at = ? WHERE id = ?', [$this->clock->sql($deadline), $workOrderId]);
-        } else {
-            // Garante que os atendimentos marcados como "no prazo" terminaram antes do prazo.
-            $this->db->execute(
-                "UPDATE work_orders SET deadline_at = GREATEST(deadline_at, ?::timestamptz + interval '30 minutes') WHERE id = ?",
-                [$this->clock->sql($at), $workOrderId],
-            );
-        }
         $this->db->execute(
             "UPDATE tickets SET status = 'resolved', resolved_at = ?, resolution = ? WHERE id = ?",
             [$this->clock->sql($at), implode("\n", $notesByTechnician), $ticketId],
