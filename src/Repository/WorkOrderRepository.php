@@ -207,12 +207,12 @@ final class WorkOrderRepository
         );
     }
 
-    public function completeMember(int $workOrderId, int $technicianId, string $notes): void
+    public function completeMember(int $workOrderId, int $technicianId, string $notes, ?string $delayReason = null): void
     {
         $this->db->execute(
-            'UPDATE work_order_technicians SET status = ?, notes = ?, completed_at = ?
+            'UPDATE work_order_technicians SET status = ?, notes = ?, delay_reason = ?, completed_at = ?
              WHERE work_order_id = ? AND technician_id = ? AND status = ?',
-            [MemberStatus::Completed->value, $notes, $this->clock->sql(), $workOrderId, $technicianId, MemberStatus::Working->value],
+            [MemberStatus::Completed->value, $notes, $delayReason, $this->clock->sql(), $workOrderId, $technicianId, MemberStatus::Working->value],
         );
     }
 

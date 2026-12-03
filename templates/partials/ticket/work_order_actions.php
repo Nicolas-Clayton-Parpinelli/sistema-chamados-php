@@ -12,7 +12,6 @@ $wo = $workOrder;
 $member = $wo->member($user->id);
 $team = $wo->currentTeam();
 $candidates = array_values(array_filter($technicians, static fn (App\Domain\User $t): bool => $wo->member($t->id) === null));
-$minReport = $overdue ? Limits::OVERDUE_JUSTIFICATION_MIN : Limits::WORK_REPORT_MIN;
 $open = static fn (string $form, bool $default = false): string => $default || $view->failedForm($form) ? ' open' : '';
 ?>
 <div class="actions-panel">
@@ -28,10 +27,16 @@ $open = static fn (string $form, bool $default = false): string => $default || $
             <summary><?= icon('check-circle') ?> Concluir a minha parte</summary>
             <form class="action__body" method="post" action="/work-orders/<?= e($wo->id) ?>/complete">
                 <?= $view->csrfField() ?><?= $view->formTag('complete') ?>
-                <label class="label" for="complete-notes"><?= $overdue ? 'O que foi feito e por que atrasou' : 'O que foi feito' ?></label>
-                <textarea class="input" id="complete-notes" name="notes" rows="3" required minlength="<?= $minReport ?>" maxlength="<?= Limits::TEXT_MAX ?>" placeholder="Descreva o serviço realizado, peças trocadas e testes feitos."<?= $view->formFieldAttrs('complete', 'notes', 'complete-hint') ?>><?= e($view->formOld('complete', 'notes')) ?></textarea>
+                <label class="label" for="complete-notes">O que foi feito</label>
+                <textarea class="input" id="complete-notes" name="notes" rows="3" required minlength="<?= Limits::WORK_REPORT_MIN ?>" maxlength="<?= Limits::TEXT_MAX ?>" placeholder="Descreva o serviço realizado, peças trocadas e testes feitos."<?= $view->formFieldAttrs('complete', 'notes', 'complete-hint') ?>><?= e($view->formOld('complete', 'notes')) ?></textarea>
                 <?= $view->formFieldError('complete', 'notes') ?>
-                <p class="field__hint" id="complete-hint"><?= $overdue ? 'A OS está atrasada: explique também o motivo do atraso. ' : '' ?>Mínimo de <?= $minReport ?> caracteres.</p>
+                <p class="field__hint" id="complete-hint">Mínimo de <?= Limits::WORK_REPORT_MIN ?> caracteres. O cliente vê este relatório.</p>
+                <?php if ($overdue): ?>
+                    <label class="label" for="complete-delay">Por que atrasou</label>
+                    <textarea class="input" id="complete-delay" name="delay_reason" rows="2" required minlength="<?= Limits::OVERDUE_JUSTIFICATION_MIN ?>" maxlength="<?= Limits::TEXT_MAX ?>" placeholder="Ex.: a peça chegou do fornecedor só no dia seguinte."<?= $view->formFieldAttrs('complete', 'delay_reason', 'complete-delay-hint') ?>><?= e($view->formOld('complete', 'delay_reason')) ?></textarea>
+                    <?= $view->formFieldError('complete', 'delay_reason') ?>
+                    <p class="field__hint" id="complete-delay-hint">A OS passou do prazo: o motivo é obrigatório (mínimo de <?= Limits::OVERDUE_JUSTIFICATION_MIN ?> caracteres) e entra no relatório de prazos.</p>
+                <?php endif; ?>
                 <button class="btn btn--success" type="submit"><?= icon('check') ?> Registrar conclusão</button>
             </form>
         </details>

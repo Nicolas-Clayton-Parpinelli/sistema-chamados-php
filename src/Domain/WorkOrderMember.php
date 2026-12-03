@@ -19,6 +19,7 @@ final class WorkOrderMember
         public readonly ?DateTimeImmutable $completedAt,
         public readonly ?DateTimeImmutable $leftAt = null,
         public readonly ?string $leaveReason = null,
+        public readonly ?string $delayReason = null,
     ) {
     }
 
@@ -38,6 +39,7 @@ final class WorkOrderMember
             completedAt: isset($row['completed_at']) ? new DateTimeImmutable((string) $row['completed_at']) : null,
             leftAt: isset($row['left_at']) ? new DateTimeImmutable((string) $row['left_at']) : null,
             leaveReason: isset($row['leave_reason']) ? (string) $row['leave_reason'] : null,
+            delayReason: isset($row['delay_reason']) ? (string) $row['delay_reason'] : null,
         );
     }
 

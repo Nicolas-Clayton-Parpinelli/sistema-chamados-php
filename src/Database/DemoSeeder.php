@@ -344,14 +344,18 @@ final class DemoSeeder
         } elseif (!$onTime && $at <= $deadline) {
             $at = min($this->now, $deadline->modify('+2 hours'));
         }
+        // Fora do prazo, a regra exige o motivo do atraso (como na tela de conclusão).
+        $delays = ['A peça de reposição chegou do fornecedor só no dia seguinte.', 'O cliente só liberou o acesso à sala no fim da tarde.', 'Foi preciso esperar a operadora reativar o link de internet.'];
+        $delay = $onTime ? null : $delays[$workOrderId % count($delays)];
         $offset = count($notesByTechnician);
         foreach ($notesByTechnician as $technician => $notes) {
             $when = $at->modify('-' . (--$offset * 15) . ' minutes');
             $this->db->execute(
-                "UPDATE work_order_technicians SET status = 'completed', notes = ?, completed_at = ? WHERE work_order_id = ? AND technician_id = ?",
-                [$notes, $this->clock->sql($when), $workOrderId, $this->users[$technician]],
+                "UPDATE work_order_technicians SET status = 'completed', notes = ?, delay_reason = ?, completed_at = ? WHERE work_order_id = ? AND technician_id = ?",
+                [$notes, $delay, $this->clock->sql($when), $workOrderId, $this->users[$technician]],
             );
-            $this->event($ticketId, $technician, TicketEventType::TechnicianCompleted, 'Parte concluída: ' . $notes, null, null, $workOrderId, null, $when);
+            $text = $delay !== null ? "Parte concluída fora do prazo: {$notes} Motivo do atraso: {$delay}" : "Parte concluída: {$notes}";
+            $this->event($ticketId, $technician, TicketEventType::TechnicianCompleted, $text, null, null, $workOrderId, null, $when);
         }
         $this->db->execute("UPDATE work_orders SET status = 'completed', completed_at = ? WHERE id = ?", [$this->clock->sql($at), $workOrderId]);
         $this->db->execute(

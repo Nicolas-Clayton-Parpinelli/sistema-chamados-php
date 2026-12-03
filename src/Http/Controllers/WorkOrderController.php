@@ -114,7 +114,7 @@ final class WorkOrderController extends Controller
     public function complete(Request $request): Response
     {
         $id = $request->paramInt('id');
-        $finished = $this->service->completePart($this->user(), $id, $request->input('notes'));
+        $finished = $this->service->completePart($this->user(), $id, $request->input('notes'), $request->input('delay_reason'));
 
         return $this->toTicket($id, $finished
             ? 'OS concluída! O chamado foi marcado como resolvido e o cliente foi avisado.'

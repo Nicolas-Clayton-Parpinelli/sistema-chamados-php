@@ -30,6 +30,9 @@ $canRemove = $view->policy->removeTechnician($user, $workOrder)->allowed;
                         <?php if (!$m->isCurrent() && $m->leaveReason !== null): ?>
                             <span class="text-sm muted">Motivo da saída: <?= e($m->leaveReason) ?></span>
                         <?php endif; ?>
+                        <?php if ($m->delayReason !== null && $internal): ?>
+                            <span class="text-sm muted">Motivo do atraso: <?= e($m->delayReason) ?></span>
+                        <?php endif; ?>
                     </div>
                     <span class="badge badge--<?= e($m->status->tone()) ?>"><?= e($m->status->label()) ?></span>
                     <?php if ($m->isCurrent() && !$m->isCompleted() && $canRemove): ?>

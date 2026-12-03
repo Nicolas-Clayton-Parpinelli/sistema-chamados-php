@@ -218,15 +218,32 @@ final class WorkOrderTeamTest extends IntegrationTestCase
         $this->clock->travel('+5 hours');
 
         try {
-            $this->workOrders->completePart($technician, $id, 'Feito.');
-            self::fail('Justificativa curta deveria ser recusada');
+            $this->workOrders->completePart($technician, $id, 'Fonte trocada e testada.', 'Atrasou.');
+            self::fail('Motivo de atraso curto deveria ser recusado');
         } catch (ValidationException $e) {
-            self::assertStringContainsString('justificativa', $e->errors['notes']);
+            self::assertSame(['delay_reason'], array_keys($e->errors));
+            self::assertStringContainsString('motivo do atraso', $e->errors['delay_reason']);
         }
 
-        $this->workOrders->completePart($technician, $id, 'Peça chegou atrasada do fornecedor; instalada e testada.');
+        $this->workOrders->completePart($technician, $id, 'Fonte trocada e testada.', 'A peça chegou do fornecedor só no dia seguinte.');
         self::assertSame('completed', $this->workOrderStatus($id));
-        self::assertSame(1, $this->countRows('ticket_events', "action = 'technician.completed' AND description LIKE '%fora do prazo%'"));
+        // Relatório e motivo do atraso em campos separados (o relatório de prazos lê o motivo sozinho).
+        self::assertSame(
+            ['notes' => 'Fonte trocada e testada.', 'delay_reason' => 'A peça chegou do fornecedor só no dia seguinte.'],
+            $this->db->fetchOne('SELECT notes, delay_reason FROM work_order_technicians WHERE work_order_id = ?', [$id]),
+        );
+        self::assertSame(1, $this->countRows('ticket_events', "action = 'technician.completed' AND description LIKE '%fora do prazo%Motivo do atraso%'"));
+    }
+
+    public function testOnTimeCompletionIgnoresADelayReason(): void
+    {
+        $id = $this->openWorkOrder('low');
+        $technician = $this->user(Role::Technician);
+        $this->workOrders->accept($technician, $id);
+
+        $this->workOrders->completePart($technician, $id, 'Cabo trocado e testado.', 'texto que sobrou no formulário');
+
+        self::assertNull($this->db->fetchValue('SELECT delay_reason FROM work_order_technicians WHERE work_order_id = ?', [$id]));
     }
 
     public function testCancellingWorkOrderSendsTicketBackToTriage(): void

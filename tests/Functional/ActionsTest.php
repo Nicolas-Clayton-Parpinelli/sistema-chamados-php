@@ -246,6 +246,18 @@ final class ActionsTest extends IntegrationTestCase
         self::assertSame('resolved', $this->ticketStatus($ticketId));
     }
 
+    public function testLateCompletionSendsTheDelayReasonInItsOwnField(): void
+    {
+        [$ticketId, $workOrderId, , $technician] = $this->workOrderInProgress();
+        $this->clock->travel('+5 hours');
+        $this->actAs($technician);
+
+        $response = $this->post("/work-orders/{$workOrderId}/complete", ['notes' => 'Placa trocada e testada.', 'delay_reason' => 'A placa chegou do fornecedor só hoje cedo.']);
+
+        $this->assertDone($response, "/tickets/{$ticketId}#os");
+        self::assertSame('A placa chegou do fornecedor só hoje cedo.', $this->db->fetchValue('SELECT delay_reason FROM work_order_technicians WHERE technician_id = ?', [$technician->id]));
+    }
+
     public function testStaffFinishesWhenOnlyTheDecisionIsLeft(): void
     {
         [$ticketId, $workOrderId, $attendant, $primary] = $this->workOrderInProgress();

@@ -223,20 +223,29 @@ final class WorkOrderService
      *
      * @return bool true se esta conclusão finalizou a OS
      */
-    public function completePart(User $actor, int $workOrderId, string $notes): bool
+    /**
+     * O técnico registra o que fez. Fora do prazo, o motivo do atraso é obrigatório e fica num campo
+     * próprio (não misturado no relatório), para os relatórios separarem um do outro.
+     */
+    public function completePart(User $actor, int $workOrderId, string $notes, string $delayReason = ''): bool
     {
-        return $this->inLockedWorkOrder($actor, $workOrderId, function (Ticket $ticket, WorkOrder $workOrder) use ($actor, $notes): bool {
+        return $this->inLockedWorkOrder($actor, $workOrderId, function (Ticket $ticket, WorkOrder $workOrder) use ($actor, $notes, $delayReason): bool {
             $this->policy->completeWorkOrderPart($actor, $workOrder)->authorize();
             $overdue = $workOrder->isOverdue($this->clock->now());
-            $notes = $overdue
-                ? Validator::text($notes, 'a justificativa do atraso', Limits::OVERDUE_JUSTIFICATION_MIN, Limits::TEXT_MAX, 'notes')
-                : Validator::text($notes, 'o relatório do atendimento', Limits::WORK_REPORT_MIN, Limits::TEXT_MAX, 'notes');
+            $v = new Validator(['notes' => $notes, 'delay_reason' => $delayReason]);
+            $v->field('notes', 'o relatório do atendimento')->required()->length(Limits::WORK_REPORT_MIN, Limits::TEXT_MAX);
+            if ($overdue) {
+                $v->field('delay_reason', 'o motivo do atraso')->required()->length(Limits::OVERDUE_JUSTIFICATION_MIN, Limits::TEXT_MAX);
+            }
+            $v->assertValid();
+            $notes = trim($notes);
+            $delayReason = $overdue ? trim($delayReason) : null;
 
-            $this->workOrders->completeMember($workOrder->id, $actor->id, $notes);
+            $this->workOrders->completeMember($workOrder->id, $actor->id, $notes, $delayReason);
             $this->events->record(
                 $ticket->id,
                 TicketEventType::TechnicianCompleted,
-                ($overdue ? 'Parte concluída fora do prazo: ' : 'Parte concluída: ') . $notes,
+                $delayReason !== null ? "Parte concluída fora do prazo: {$notes} Motivo do atraso: {$delayReason}" : "Parte concluída: {$notes}",
                 actorId: $actor->id,
                 workOrderId: $workOrder->id,
             );
