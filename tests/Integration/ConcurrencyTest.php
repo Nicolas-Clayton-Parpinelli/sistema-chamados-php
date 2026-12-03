@@ -66,23 +66,90 @@ final class ConcurrencyTest extends IntegrationTestCase
         self::assertSame(0, $this->countRows('ticket_events', "action = 'ticket.assumed'"));
     }
 
-    public function testSecondAttendantSeesTheTicketAlreadyTakenAfterTheLockIsReleased(): void
+    public function testAttendantArrivingAfterAnotherCommitSeesTheTicketTaken(): void
     {
         $ticketId = $this->openTicket();
         $first = $this->user(Role::Attendant);
         $second = $this->user(Role::Attendant);
 
-        // Outra conexão assume e confirma; a nossa relê a linha travada e recusa com mensagem clara.
+        // Outra conexão assume e confirma antes; a nossa relê a linha travada e recusa com o nome de quem pegou.
         $other = $this->otherConnection();
-        $other->pdo()->beginTransaction();
         $other->execute(
             "UPDATE tickets SET status = 'assumed', assigned_to = ?, assumed_at = now() WHERE id = ?",
             [$first->id, $ticketId],
         );
-        $other->pdo()->commit();
 
-        $this->expectException(BusinessRuleException::class);
-        $this->service(TicketService::class)->assume($second, $ticketId);
+        try {
+            $this->service(TicketService::class)->assume($second, $ticketId);
+            self::fail('O segundo atendente deveria ser recusado');
+        } catch (BusinessRuleException $e) {
+            self::assertSame("Este chamado já está com {$first->name}.", $e->getMessage());
+        }
+    }
+
+    /** @return array{int, int} chamado e OS disponível */
+    private function availableWorkOrder(): array
+    {
+        $attendant = $this->user(Role::Attendant);
+        $ticketId = $this->openTicket();
+        $this->service(TicketService::class)->assume($attendant, $ticketId);
+
+        return [$ticketId, $this->service(WorkOrderService::class)->create($attendant, $ticketId, null)];
+    }
+
+    public function testAcceptWaitsForTheTicketLockAndWritesNothing(): void
+    {
+        [$ticketId, $workOrderId] = $this->availableWorkOrder();
+        $technician = $this->user(Role::Technician);
+
+        // Ordem de travas: o aceite começa pelo chamado. Se outra transação o segura, ele espera.
+        $other = $this->otherConnection();
+        $other->pdo()->beginTransaction();
+        $other->fetchValue('SELECT id FROM tickets WHERE id = ? FOR UPDATE', [$ticketId]);
+        $this->db->pdo()->exec("SET lock_timeout = '200ms'");
+
+        try {
+            $this->service(WorkOrderService::class)->accept($technician, $workOrderId);
+            self::fail('O aceite deveria esperar a trava do chamado');
+        } catch (PDOException $e) {
+            self::assertSame(self::LOCK_NOT_AVAILABLE, (string) $e->getCode());
+        }
+        self::assertSame(0, $this->countRows('work_order_technicians'));
+        self::assertSame('available', $this->db->fetchValue('SELECT status FROM work_orders WHERE id = ?', [$workOrderId]));
+    }
+
+    public function testTwoTechniciansAcceptingTogetherOnlyTheFirstWins(): void
+    {
+        [, $workOrderId] = $this->availableWorkOrder();
+        $first = $this->user(Role::Technician);
+        $second = $this->user(Role::Technician);
+
+        // O primeiro técnico está no meio do aceite (segura a OS); o segundo fica esperando.
+        $other = $this->otherConnection();
+        $other->pdo()->beginTransaction();
+        $other->fetchValue('SELECT id FROM work_orders WHERE id = ? FOR UPDATE', [$workOrderId]);
+        $this->db->pdo()->exec("SET lock_timeout = '200ms'");
+        try {
+            $this->service(WorkOrderService::class)->accept($second, $workOrderId);
+            self::fail('O segundo técnico deveria esperar a OS');
+        } catch (PDOException $e) {
+            self::assertSame(self::LOCK_NOT_AVAILABLE, (string) $e->getCode());
+        }
+
+        // O primeiro termina; quando o segundo tenta de novo, a OS relida já tem dono.
+        $other->pdo()->rollBack();
+        $this->db->pdo()->exec("SET lock_timeout = '5s'");
+        $this->service(WorkOrderService::class)->accept($first, $workOrderId);
+        try {
+            $this->service(WorkOrderService::class)->accept($second, $workOrderId);
+            self::fail('O segundo técnico deveria ser recusado');
+        } catch (BusinessRuleException $e) {
+            self::assertSame('Esta OS já foi aceita por outro técnico.', $e->getMessage());
+        }
+        self::assertSame(
+            [$first->id],
+            array_map('intval', array_column($this->db->fetchAll('SELECT technician_id FROM work_order_technicians WHERE work_order_id = ?', [$workOrderId]), 'technician_id')),
+        );
     }
 
     public function testTransitionRefusesStaleStatus(): void
@@ -105,7 +172,8 @@ final class ConcurrencyTest extends IntegrationTestCase
         try {
             $this->service(TicketRepository::class)->transition($ticketId, TicketStatus::Open, TicketStatus::Closed);
             self::fail('Aberto não pode ir direto para encerrado');
-        } catch (BusinessRuleException) {
+        } catch (BusinessRuleException $e) {
+            self::assertStringContainsString('Encerrado', $e->getMessage());
         }
         self::assertSame('open', $this->ticketStatus($ticketId));
     }
