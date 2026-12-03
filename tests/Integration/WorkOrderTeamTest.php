@@ -57,6 +57,22 @@ final class WorkOrderTeamTest extends IntegrationTestCase
         self::assertSame('primary', $this->db->fetchValue('SELECT role FROM work_order_technicians WHERE technician_id = ?', [$first->id]));
     }
 
+    public function testTechnicianWhoArrivesAfterACancellationIsToldTheRealReason(): void
+    {
+        // O técnico abriu a lista com a OS disponível; antes do clique, o atendente cancelou.
+        $id = $this->openWorkOrder();
+        $this->workOrders->cancel($this->attendant, $id, 'Cliente resolveu por telefone');
+        $technician = $this->user(Role::Technician);
+
+        try {
+            $this->workOrders->accept($technician, $id);
+            self::fail('OS cancelada não pode ser aceita');
+        } catch (BusinessRuleException $e) {
+            self::assertSame('Esta OS está "Cancelada" e não pode mais ser aceita.', $e->getMessage());
+        }
+        self::assertSame(0, $this->countRows('work_order_technicians', 'work_order_id = ?', [$id]));
+    }
+
     public function testAcceptTellsTheCompanyWhoIsComingAndTheTicketOwner(): void
     {
         $id = $this->openWorkOrder();
