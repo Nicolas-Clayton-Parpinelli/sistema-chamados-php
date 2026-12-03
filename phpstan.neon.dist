@@ -1,7 +1,10 @@
 parameters:
     level: 8
+    # As views também: uma regressão de tipo num template aparece aqui, não só em produção.
+    # Cada template declara o que recebe com @var no topo.
     paths:
         - src
         - tests
+        - templates
     tmpDir: .phpunit.cache/phpstan
     treatPhpDocTypesAsCertain: false
