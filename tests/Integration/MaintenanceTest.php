@@ -154,6 +154,5 @@ final class MaintenanceTest extends IntegrationTestCase
         // Some a antiga já lida e a não lida esquecida há mais de um ano; ficam a recente e a não lida de meses.
         $left = array_column($this->db->fetchAll('SELECT message FROM notifications WHERE user_id = ? ORDER BY message', [$user->id]), 'message');
         self::assertSame(['antiga não lida', 'recente'], $left);
-
     }
 }
