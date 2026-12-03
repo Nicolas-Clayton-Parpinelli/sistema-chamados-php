@@ -24,6 +24,7 @@ $title = is_string($pageTitle) ? $pageTitle . ' · ' . $view->appName : $view->a
 <div class="app">
     <?php if ($user !== null): ?>
     <aside class="sidebar" id="menu-principal" aria-label="Menu principal">
+        <button class="icon-button sidebar__close" type="button" data-menu-close aria-label="Fechar menu"><?= icon('x') ?></button>
         <a class="brand" href="/">
             <span class="brand__mark"><?= icon('logo') ?></span>
             <span><?= e($view->appName) ?></span>

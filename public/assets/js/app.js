@@ -9,8 +9,10 @@ const POLL_INTERVAL_MS = 60_000;
 const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`;
 
 /**
- * Menu lateral no celular. Fechado, ele fica fora do Tab (visibility no CSS); aberto, o foco
- * entra no menu, o Tab circula só dentro dele e Esc/clique fora fecham devolvendo o foco ao botão.
+ * Menu lateral no celular, que se comporta como um diálogo. Fechado, ele fica fora do Tab
+ * (visibility no CSS). Aberto, o resto da página fica inert (nem Tab nem o cursor do leitor de
+ * tela chegam lá), o Tab circula dentro do menu e o botão "Fechar", o Esc ou um toque fora fecham
+ * devolvendo o foco ao botão que abriu.
  */
 function initMobileMenu() {
     const app = document.querySelector('.app');
@@ -19,12 +21,14 @@ function initMobileMenu() {
     if (!app || !toggle || !sidebar) {
         return;
     }
+    const outside = [document.querySelector('.main'), document.querySelector('.skip-link')].filter(Boolean);
     const isOpen = () => app.classList.contains('nav-open');
-    const focusables = () => Array.from(sidebar.querySelectorAll('a[href], button:not([disabled])'));
+    const focusables = () => Array.from(sidebar.querySelectorAll('a[href], button:not([disabled])'))
+        .filter((element) => element.offsetParent !== null);
     const setOpen = (open, returnFocus = true) => {
         app.classList.toggle('nav-open', open);
+        outside.forEach((element) => { element.inert = open; });
         toggle.setAttribute('aria-expanded', String(open));
-        toggle.setAttribute('aria-label', open ? 'Fechar menu' : 'Abrir menu');
         if (open) {
             focusables()[0]?.focus();
         } else if (returnFocus) {
@@ -32,6 +36,7 @@ function initMobileMenu() {
         }
     };
     toggle.addEventListener('click', () => setOpen(!isOpen()));
+    sidebar.querySelector('[data-menu-close]')?.addEventListener('click', () => setOpen(false));
     app.addEventListener('click', (event) => {
         if (isOpen() && !event.target.closest('.sidebar, [data-menu-toggle]')) {
             setOpen(false, false);
@@ -84,6 +89,17 @@ function initFormGuards() {
     window.addEventListener('pageshow', () => {
         document.querySelectorAll('button[type="submit"]:disabled').forEach((button) => { button.disabled = false; });
     });
+}
+
+/**
+ * Formulário que voltou com erro: o foco vai ao primeiro campo marcado como inválido. O leitor de
+ * tela anuncia o rótulo e a mensagem de erro (aria-describedby), e quem digita já corrige ali.
+ */
+function focusFirstInvalidField() {
+    const field = document.querySelector('[aria-invalid="true"]:not([disabled])');
+    if (field && !document.querySelector('[autofocus]')) {
+        field.focus();
+    }
 }
 
 /** Contas de demonstração: um clique preenche e envia o login. */
@@ -157,6 +173,7 @@ function initNotificationPolling() {
 
 initMobileMenu();
 initFormGuards();
+focusFirstInvalidField();
 initDemoLogin();
 initFileLists();
 initNotificationPolling();

@@ -234,6 +234,11 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 1.25rem 0; }
     text-align: center;
 }
 
+/* O botão de sair e o de fechar o menu ficam sobre o fundo escuro: cores da barra lateral. */
+.sidebar .icon-button { color: var(--sidebar-text); }
+.sidebar .icon-button:hover { background: var(--sidebar-2); border-color: var(--sidebar-line); color: var(--sidebar-strong); }
+.sidebar .sidebar__close { display: none; }
+
 .sidebar__footer {
     padding: .9rem 1rem;
     border-top: 1px solid var(--sidebar-line);
@@ -496,6 +501,7 @@ a.stat:hover { border-color: var(--border-strong); text-decoration: none; }
 .table__title { font-weight: 600; color: var(--text); display: block; }
 .table__title:hover { color: var(--primary-text); }
 .table__sub { display: block; color: var(--text-3); font-size: .8125rem; }
+.table__note { display: inline-flex; align-items: center; gap: .3rem; margin-left: .5rem; color: var(--text-3); font-size: .8125rem; vertical-align: middle; }
 .code { font-family: var(--mono); font-size: .78rem; color: var(--text-3); }
 
 /* ---- Listas compactas --------------------------------------------------- */
@@ -825,6 +831,8 @@ select.input {
 .flex-between { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
 .mt-0 { margin-top: 0; } .mt-1 { margin-top: .5rem; } .mt-2 { margin-top: 1rem; } .mb-0 { margin-bottom: 0; } .mb-2 { margin-bottom: 1rem; }
 .inline-form { display: inline; }
+/* Botões lado a lado numa célula (Editar + Desativar) alinhados pelo meio. */
+td > .btn, .inline-form .btn { vertical-align: middle; }
 .flex-center { justify-content: center; }
 
 /* ---- Responsivo -------------------------------------------------------- */
@@ -844,6 +852,12 @@ select.input {
     .app.nav-open::after { content: ""; position: fixed; inset: 0; background: var(--overlay); z-index: 35; }
     .main { margin-left: 0; }
     .menu-toggle { display: inline-grid; }
+    /* No celular o menu é um painel por cima da página: um pouco mais largo, com o botão de fechar
+       no canto, sem cobrir o nome do sistema. */
+    .sidebar { width: min(300px, 86vw); }
+    .sidebar .sidebar__close { display: inline-grid; position: absolute; top: calc((var(--topbar-height) - 44px) / 2); right: .5rem; width: 44px; height: 44px; }
+    .sidebar .brand { padding-right: 3.5rem; }
+    .sidebar .brand > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .topbar { padding: 0 1rem; gap: .5rem; }
     .content { padding: 1.25rem 1rem; }
     .grid--2, .grid--3 { grid-template-columns: minmax(0, 1fr); }
@@ -879,13 +893,21 @@ select.input {
     .page-header__actions .btn { flex: 1; }
     .demo-accounts__grid { grid-template-columns: minmax(0, 1fr); }
     .list__title { white-space: normal; }
-    /* Alvos de toque de pelo menos 44 px para quem atende em campo. */
-    .btn, .btn--sm, .input, select.input, .action > summary, .icon-button { min-height: 44px; }
-    .icon-button { width: 44px; }
-    .nav__link { min-height: 44px; }
     /* Gráfico: viewBox encolhe o texto; rótulos maiores e só metade das datas. */
     .chart__label { font-size: 20px; }
     .chart__label--minor { display: none; }
+}
+
+/* Alvos de toque de pelo menos 44 px para quem atende em campo: telas estreitas ou qualquer tela
+   de toque. Links no meio do texto crescem só pelo padding vertical, que amplia a área de toque
+   sem mexer na altura da linha. */
+@media (max-width: 640px), (pointer: coarse) {
+    .btn, .btn--sm, .input, select.input, .action > summary, .icon-button, .nav__link, .checkbox { min-height: 44px; }
+    .icon-button { width: 44px; }
+    .notification .link-button { min-height: 44px; }
+    .breadcrumb a { display: inline-flex; align-items: center; min-height: 44px; }
+    .breadcrumb ol { margin-bottom: 0; }
+    .alert a, .team a[href^="tel:"] { padding-block: 15px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
