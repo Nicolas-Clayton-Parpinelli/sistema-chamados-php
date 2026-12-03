@@ -7,6 +7,7 @@ namespace App\Http\Controllers;
 use App\Domain\ActivityFilter;
 use App\Domain\Role;
 use App\Domain\TicketFilters;
+use App\Domain\User;
 use App\Exception\AuthorizationException;
 use App\Exception\NotFoundException;
 use App\Http\Request;
@@ -44,10 +45,13 @@ final class UserController extends Controller
             'role' => Role::tryFrom($request->query('role')),
             'status' => ActivityFilter::tryFrom($request->query('status')),
         ];
-        $paginator = new Paginator($this->users->count($filters), $request->queryInt('page', 1), self::PER_PAGE);
+        $paginator = new Paginator($this->users->count($filters, Paginator::countLimit(self::PER_PAGE)), $request->queryInt('page', 1), self::PER_PAGE);
+
+        $users = $this->users->list($filters, $paginator->perPage, $paginator->offset());
 
         return $this->render('pages/users/index', [
-            'users' => $this->users->list($filters, $paginator->perPage, $paginator->offset()),
+            'users' => $users,
+            'protectedIds' => array_map(static fn (User $u): int => $u->id, array_values(array_filter($users, $this->service->isProtected(...)))),
             'paginator' => $paginator,
             'filters' => $filters,
             'query' => ['q' => $filters['search'], 'role' => $filters['role']->value ?? '', 'status' => $filters['status']->value ?? ''],

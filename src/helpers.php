@@ -63,8 +63,7 @@ if (!function_exists('format_datetime')) {
 }
 
 if (!function_exists('relative_time')) {
-    /** "há 5 min", "em 2 h", "ontem às 14:30"... */
-    /** Tempo relativo ("há 5 min", "em 2 h"). $now vem do relógio da aplicação ($view->now()). */
+    /** Tempo relativo ("há 5 min", "em 2 h", "há 3 dias"). $now vem do relógio da aplicação ($view->now()). */
     function relative_time(DateTimeImmutable $moment, DateTimeImmutable $now): string
     {
         $diff = $now->getTimestamp() - $moment->getTimestamp();
@@ -75,7 +74,7 @@ if (!function_exists('relative_time')) {
             $seconds < 60 => 'menos de 1 min',
             $seconds < 3600 => intdiv($seconds, 60) . ' min',
             $seconds < 86400 => intdiv($seconds, 3600) . ' h',
-            $seconds < 86400 * 30 => intdiv($seconds, 86400) . (intdiv($seconds, 86400) === 1 ? ' dia' : ' dias'),
+            $seconds < 86400 * 30 => plural(intdiv($seconds, 86400), 'dia', 'dias'),
             default => '',
         };
         if ($text === '') {

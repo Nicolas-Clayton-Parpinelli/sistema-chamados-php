@@ -104,7 +104,7 @@ final class Kernel
 
             return $request->wantsJson()
                 ? Response::json(['error' => 'Sessão expirada. Atualize a página.'], 419)
-                : $this->error(419, 'Sessão expirada', 'O formulário ficou aberto por muito tempo ou a sessão terminou. Volte, atualize a página e tente de novo.');
+                : $this->error(419, 'Sessão expirada', 'O formulário ficou aberto por muito tempo ou a sessão terminou. Volte, atualize a página e tente de novo.', $request);
         }
 
         $user = $auth->user();
@@ -168,7 +168,7 @@ final class Kernel
         // Em GET não há formulário para onde voltar: mostra a página de aviso (nunca redireciona
         // para a própria URL, o que viraria um laço).
         if (!$request->isPost() || !($e instanceof ValidationException || $e instanceof BusinessRuleException)) {
-            return $this->error($e->httpStatus(), self::title($e->httpStatus()), $e->getMessage());
+            return $this->error($e->httpStatus(), self::title($e->httpStatus()), $e->getMessage(), $request);
         }
 
         return $this->back($request, function () use ($session, $e, $request): void {
@@ -218,7 +218,7 @@ final class Kernel
 
         return $request->wantsJson()
             ? Response::json(['error' => $detail, 'request_id' => $requestId], 500)
-            : $this->error(500, 'Erro interno', $detail);
+            : $this->error(500, 'Erro interno', $detail, $request);
     }
 
     /**
@@ -255,6 +255,15 @@ final class Kernel
         return rtrim($m[1], '.') . '.';
     }
 
+    /**
+     * Erro numa ação de um chamado (/tickets/5/reopen...): a página oferece voltar ao chamado, que
+     * é de onde a pessoa veio. No 404 não: o próprio chamado pode ser o que não existe.
+     */
+    private static function ticketUrl(int $status, string $path): ?string
+    {
+        return $status !== 404 && preg_match('#^/tickets/(\d+)/#', $path, $m) === 1 ? '/tickets/' . $m[1] : null;
+    }
+
     private static function title(int $status): string
     {
         return match ($status) {
@@ -265,13 +274,14 @@ final class Kernel
         };
     }
 
-    private function error(int $status, string $title, string $message): Response
+    private function error(int $status, string $title, string $message, Request $request): Response
     {
         try {
             $view = $this->container->get(View::class);
             $layout = $view->user !== null ? 'layouts/app' : 'layouts/guest';
+            $ticketUrl = self::ticketUrl($status, $request->path);
 
-            return Response::html($view->render('pages/error', compact('status', 'title', 'message'), $layout), $status);
+            return Response::html($view->render('pages/error', compact('status', 'title', 'message', 'ticketUrl'), $layout), $status);
         } catch (Throwable) {
             return Response::html('<!doctype html><meta charset="utf-8"><title>' . e($title) . '</title><h1>' . e($title) . '</h1><p>' . e($message) . '</p>', $status);
         }

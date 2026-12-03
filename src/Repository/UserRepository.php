@@ -71,11 +71,12 @@ final class UserRepository
     /**
      * @param array{search?: string, role?: ?Role, status?: ?ActivityFilter} $filters
      */
-    public function count(array $filters): int
+    public function count(array $filters, int $limit): int
     {
         [$where, $params] = $this->filters($filters);
+        $params[] = $limit;
 
-        return $this->db->fetchInt("SELECT COUNT(*) FROM users u WHERE {$where}", $params);
+        return $this->db->fetchInt("SELECT COUNT(*) FROM (SELECT 1 FROM users u WHERE {$where} LIMIT ?) AS found", $params);
     }
 
     /**

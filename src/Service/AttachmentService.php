@@ -117,7 +117,7 @@ final class AttachmentService
         $this->events->record(
             $ticket->id,
             TicketEventType::AttachmentAdded,
-            'Anexo(s) adicionado(s): ' . implode(', ', array_column($validated, 'name')),
+            (count($validated) === 1 ? 'Anexo adicionado: ' : 'Anexos adicionados: ') . implode(', ', array_column($validated, 'name')),
             actorId: $actor->id,
         );
     }

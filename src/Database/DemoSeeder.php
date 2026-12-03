@@ -385,7 +385,7 @@ final class DemoSeeder
         $statement->bindValue(7, $content, \PDO::PARAM_LOB);
         $statement->bindValue(8, $this->ago($ago));
         $statement->execute();
-        $this->event($ticketId, $user, TicketEventType::AttachmentAdded, "Anexo(s) adicionado(s): {$name}", null, null, null, $ago);
+        $this->event($ticketId, $user, TicketEventType::AttachmentAdded, "Anexo adicionado: {$name}", null, null, null, $ago);
     }
 
     /**

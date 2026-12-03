@@ -3,6 +3,7 @@
 /** @var int $status */
 /** @var string $title */
 /** @var string $message */
+/** @var string|null $ticketUrl */
 $view->share('title', $title);
 ?>
 <?php if ($view->user === null): ?><main class="guest-shell" id="conteudo"><?php endif; ?>
@@ -12,7 +13,12 @@ $view->share('title', $title);
         <h1><?= e($title) ?></h1>
         <p><?= e($message) ?></p>
         <div class="flex flex-center mt-2">
-            <a class="btn btn--primary" href="/"><?= icon('home') ?> Ir para o início</a>
+            <?php if ($ticketUrl !== null): ?>
+                <a class="btn btn--primary" href="<?= e($ticketUrl) ?>"><?= icon('chevron-left') ?> Voltar ao chamado</a>
+                <a class="btn" href="/"><?= icon('home') ?> Ir para o início</a>
+            <?php else: ?>
+                <a class="btn btn--primary" href="/"><?= icon('home') ?> Ir para o início</a>
+            <?php endif; ?>
         </div>
     </div>
 </section>

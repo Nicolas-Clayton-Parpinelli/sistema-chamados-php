@@ -4,6 +4,7 @@
 /** @var App\Support\Paginator $paginator */
 /** @var array{search: string, role: App\Domain\Role|null, status: App\Domain\ActivityFilter|null} $filters */
 /** @var array<string, mixed> $query */
+/** @var list<int> $protectedIds contas da demonstração, que não podem ser desativadas */
 use App\Domain\Role;
 
 $view->share('title', 'Usuários');
@@ -68,7 +69,9 @@ $me = $view->user;
                             <td><span class="badge badge--<?= $active ? 'success' : 'neutral' ?>"><?= $active ? 'Ativo' : 'Inativo' ?></span></td>
                             <td class="num nowrap">
                                 <a class="btn btn--sm btn--ghost" href="/users/<?= e($row->id) ?>/edit"><?= icon('edit') ?> Editar</a>
-                                <?php if ($row->id !== $me?->id): ?>
+                                <?php if (in_array($row->id, $protectedIds, true)): ?>
+                                    <span class="table__note"><?= icon('lock') ?> Conta fixa da demonstração</span>
+                                <?php elseif ($row->id !== $me?->id): ?>
                                     <form class="inline-form" method="post" action="/users/<?= e($row->id) ?>/toggle"<?= $active ? ' data-confirm="Desativar este usuário? Ele não conseguirá mais entrar."' : '' ?>>
                                         <?= $view->csrfField() ?>
                                         <input type="hidden" name="active" value="<?= $active ? '0' : '1' ?>">
